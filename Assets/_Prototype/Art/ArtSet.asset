@@ -1,0 +1,30 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: edf3bd86e0c25b74fad0aa5256542e85, type: 3}
+  m_Name: ArtSet
+  m_EditorClassIdentifier: Assembly-CSharp::Prototype.ArtSet
+  hut: {fileID: 919132149155446097, guid: d08ea0a3f22b0ca43ae8c99419a5f2b3, type: 3}
+  bridge: {fileID: 919132149155446097, guid: 10990fee21d02b244a977b1e10ec587c, type: 3}
+  bush: {fileID: 919132149155446097, guid: 6a10f74f4a824cc4eb640cbb93a9b0ce, type: 3}
+  smallBird: {fileID: 919132149155446097, guid: 80fc9bf7f4387c943bcf075f2247baaa, type: 3}
+  bigBird: {fileID: 919132149155446097, guid: d0d0f97504ee7e84d96ed9e647d4331c, type: 3}
+  smallFish: {fileID: 919132149155446097, guid: 129fe6a25ed07d145b818d7436b191a1, type: 3}
+  bigFish: {fileID: 919132149155446097, guid: 7e34fbc790711dd498dadf3d8ae2de5b, type: 3}
+  sapling: {fileID: 919132149155446097, guid: 4616c2acdf714fa4db6b883fff50805a, type: 3}
+  fallenTree: {fileID: 919132149155446097, guid: 5065462b52104b244a9ce355ed96d25f, type: 3}
+  vineSprout: {fileID: 919132149155446097, guid: 495e92bfb2b7b5849a67fc3d8879f9f7, type: 3}
+  grownVine: {fileID: 919132149155446097, guid: c345053e17a73994c8966012781c7070, type: 3}
+  net: {fileID: 919132149155446097, guid: 5b22b692212bea043843e39e284deb45, type: 3}
+  rubbleSlope: {fileID: 919132149155446097, guid: 7364c33194bc2514b908afbd69d9b007, type: 3}
+  steppingStone: {fileID: 919132149155446097, guid: 7d01677b73315274e95ed01617a34f64, type: 3}
+  pineTree: {fileID: 919132149155446097, guid: dd6725980c1381e47b1d61058b954a36, type: 3}
+  rock: {fileID: 919132149155446097, guid: 0626f6ce1f7a4b948b8765af2d35e104, type: 3}
