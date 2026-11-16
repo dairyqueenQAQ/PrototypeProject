@@ -68,6 +68,8 @@ namespace Prototype
             GameProgress.Era = era;
             GameProgress.Flags = flags;
             EraObject.ApplyAll(mountainRoot, era, flags);
+            PuzzleMechanism.ApplyForEra(mountainRoot, era);
+            Physics.SyncTransforms();
             surface.BuildNavMesh();
             foreach (var link in mountainRoot.GetComponentsInChildren<NavMeshLink>()) link.UpdateLink();
 
@@ -75,6 +77,14 @@ namespace Prototype
             player.Teleport(spawn.position, spawn.rotation);
             if (cameraFollow) cameraFollow.Snap();
             RefreshCounter();
+        }
+
+        /// <summary>Updates the NavMesh in place after a puzzle mechanism moved (agents stay on it).</summary>
+        public IEnumerator RefreshNavMesh()
+        {
+            Physics.SyncTransforms();
+            var op = surface.UpdateNavMesh(surface.navMeshData);
+            while (op != null && !op.isDone) yield return null;
         }
 
         public void AddFlag(ProgressFlags flag)
@@ -116,12 +126,14 @@ namespace Prototype
 
         void Restart(Era era)
         {
+            if (era == Era.Past) GameProgress.PuzzleStates.Clear(); // level 2 restarts keep level 1's puzzle states
             GameProgress.RequestStart(era, era == Era.Past ? ProgressFlags.None : GameProgress.Flags);
             SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
         }
 
         void DebugJump(Era era, ProgressFlags flags)
         {
+            GameProgress.PuzzleStates.Clear(); // debug jumps start level 2 with every puzzle solved
             GameProgress.RequestStart(era, flags);
             SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
         }
@@ -142,6 +154,7 @@ namespace Prototype
             yield return hud.ShowCenter("推门进屋，躺下休息……", 0.8f, 1.2f, 0.8f);
             yield return hud.ShowCenter("很多很多年过去了……", 1.0f, 1.8f, 0.8f);
 
+            PuzzleMechanism.Snapshot(mountainRoot); // level 2 keeps the puzzles as level 1 left them
             SetupWorld(Era.Future, GameProgress.Flags);
             player.Lock(); // SetupWorld's Teleport cleared locks; keep the player still during the fade-in.
 

@@ -24,6 +24,10 @@ namespace Prototype
         public static Era Era = Era.Past;
         public static ProgressFlags Flags = ProgressFlags.None;
 
+        /// <summary>Puzzle mechanism states (by id) as level 1 left them; level 2 and its restarts start from these.</summary>
+        public static readonly System.Collections.Generic.Dictionary<string, int> PuzzleStates =
+            new System.Collections.Generic.Dictionary<string, int>();
+
         static bool hasPending;
         static Era pendingEra;
         static ProgressFlags pendingFlags;
@@ -33,6 +37,7 @@ namespace Prototype
         {
             Era = Era.Past;
             Flags = ProgressFlags.None;
+            PuzzleStates.Clear();
             hasPending = false;
         }
 

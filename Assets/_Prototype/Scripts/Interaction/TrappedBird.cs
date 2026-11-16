@@ -48,9 +48,32 @@ namespace Prototype
             yield return Tween.Move(bird, p + Vector3.up * 0.3f, 0.15f);
             yield return Tween.Move(bird, p, 0.15f);
             yield return Tween.Move(bird, p + Vector3.up * 0.3f, 0.15f);
-            // fly off over the valley and away
-            yield return Tween.Move(bird, p + new Vector3(10f, 7f, 10f), 2.2f, 2f);
+            yield return FlyAway(p);
             bird.gameObject.SetActive(false);
+        }
+
+        /// <summary>
+        /// Fly up and out of frame. The direction comes from the camera: with an orthographic camera, motion
+        /// towards the lens is invisible, so a fixed world direction can look like the bird sinking into the ground.
+        /// </summary>
+        IEnumerator FlyAway(Vector3 start)
+        {
+            var cam = Camera.main;
+            Vector3 up = cam ? cam.transform.up : Vector3.up;
+            Vector3 right = cam ? cam.transform.right : Vector3.right;
+            Vector3 end = start + up * 12f + right * 6f + Vector3.up * 2f;
+
+            Vector3 flat = Vector3.ProjectOnPlane(end - start, Vector3.up);
+            if (flat.sqrMagnitude > 0.01f) bird.rotation = Quaternion.LookRotation(flat);
+
+            const float duration = 2.4f;
+            for (float t = 0f; t < duration; t += Time.deltaTime)
+            {
+                float k = t / duration;
+                float flap = Mathf.Sin(t * 22f) * 0.08f * (1f - k);
+                bird.position = Vector3.Lerp(start, end, k * k) + Vector3.up * flap; // speeds up like a take-off
+                yield return null;
+            }
         }
     }
 }

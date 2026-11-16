@@ -21,6 +21,7 @@ namespace Prototype.EditorTools
         static readonly Vector3 L2StairsTop = new Vector3(13, 4, 5);        // L2 end of the L1-L2 stairs
         static readonly Vector3 L1North = new Vector3(17, 2, 3);            // L1 beyond the ravine
         static readonly Vector3 L1South = new Vector3(17, 2, 12.6f);        // L1 in front of the tree spot
+        static readonly Vector3 Winch = new Vector3(7.0f, 6, 7.45f);        // L3 terrace, in front of the bridge winch
 
         [MenuItem("Prototype/Validate Paths")]
         public static bool Validate()
@@ -31,7 +32,20 @@ namespace Prototype.EditorTools
             var sb = new StringBuilder("[PathValidator]\n");
             bool ok = true;
 
-            // ---- level 1
+            // ---- level 1, puzzles at their start: only the riverside ledge is open
+            Bake(root, surface, Era.Past, ProgressFlags.None, false, false);
+            ok &= Check(sb, "L1(start) village -> fish", Village, new Vector3(19, 0, 10.6f), out _);
+            ok &= Check(sb, "L1(start) village -> plate A", Village, new Vector3(9, 0, 19), out _);
+            ok &= Check(sb, "L1(start) village -> plate B", Village, new Vector3(11, 0, 19), out _);
+            ok &= Check(sb, "L1(start) village -> plate C", Village, new Vector3(13, 0, 19), out _);
+            ok &= ExpectNoPath(sb, "L1(start) village -> L1 (steps not raised)", Village, L1South);
+
+            // ---- level 1, steps raised but bridge still turned: the winch is reachable, the hut is not
+            Bake(root, surface, Era.Past, ProgressFlags.None, true, false);
+            ok &= Check(sb, "L1(steps) village -> winch", Village, Winch, out _);
+            ok &= ExpectNoPath(sb, "L1(steps) village -> hut door (bridge turned)", Village, HutDoor);
+
+            // ---- level 1, both puzzles solved
             Bake(root, surface, Era.Past, ProgressFlags.None);
             ok &= Check(sb, "L1 village -> hut door", Village, HutDoor, out _);
             ok &= Check(sb, "L1 village -> fish", Village, new Vector3(19, 0, 10.6f), out _);
@@ -47,6 +61,10 @@ namespace Prototype.EditorTools
             Check(sb, "L2(none) L1 north -> L1 south", L1North, L1South, out float noneLog);
             ok &= ExpectUnreachable(sb, "L2(none) hut -> L3 strip directly", WakeUp, BirdDrop, out float noneHutToT3);
 
+            // ---- level 2 is still finishable if the bridge were left turned
+            Bake(root, surface, Era.Future, ProgressFlags.None, true, false);
+            ok &= Check(sb, "L2(none, bridge turned) hut -> village", WakeUp, Village, out _);
+
             // ---- level 2 with every helper
             Bake(root, surface, Era.Future, ProgressFlags.All);
             ok &= Check(sb, "L2(all) hut -> big bird", WakeUp, new Vector3(5, 8, 1.9f), out _);
@@ -60,6 +78,7 @@ namespace Prototype.EditorTools
             if (!(allVine < noneVine * 0.6f)) { ok = false; sb.AppendLine("  FAIL vine is not a real shortcut"); }
             if (!(allLog < noneLog * 0.6f)) { ok = false; sb.AppendLine("  FAIL fallen tree is not a real shortcut"); }
 
+            SetPuzzles(root, false, false); // the scene keeps level 1's start state
             EraObject.ShowAll(root);
             surface.RemoveData();
             sb.Insert(0, ok ? "ALL PASSED " : "SOME CHECKS FAILED ");
@@ -67,8 +86,19 @@ namespace Prototype.EditorTools
             return ok;
         }
 
-        static void Bake(Transform root, NavMeshSurface surface, Era era, ProgressFlags flags)
+        /// <summary>Puts the stone steps and the rotating bridge into their solved or start state.</summary>
+        static void SetPuzzles(Transform root, bool stepsSolved, bool bridgeSolved)
         {
+            foreach (var m in root.GetComponentsInChildren<PuzzleMechanism>(true))
+            {
+                bool solved = m is RotatingBridge ? bridgeSolved : stepsSolved;
+                m.SetStateInstant(solved ? m.solvedState : m.initialState);
+            }
+        }
+
+        static void Bake(Transform root, NavMeshSurface surface, Era era, ProgressFlags flags, bool stepsSolved = true, bool bridgeSolved = true)
+        {
+            SetPuzzles(root, stepsSolved, bridgeSolved);
             EraObject.ApplyAll(root, era, flags);
             Physics.SyncTransforms();
             surface.BuildNavMesh();
@@ -95,6 +125,14 @@ namespace Prototype.EditorTools
         {
             bool ok = TryPath(a, b, out var status, out length, out var err);
             sb.AppendLine($"  {(ok ? "ok  " : "FAIL")} {label}: {(err ?? status.ToString())} len={length:0.0}");
+            return ok;
+        }
+
+        static bool ExpectNoPath(StringBuilder sb, string label, Vector3 a, Vector3 b)
+        {
+            bool reachable = TryPath(a, b, out var status, out float length, out var err);
+            bool ok = !reachable && err == null; // both ends must be on the NavMesh, just not connected
+            sb.AppendLine($"  {(ok ? "ok  " : "FAIL")} {label}: {(err ?? status.ToString())} len={length:0.0} (must be blocked)");
             return ok;
         }
 

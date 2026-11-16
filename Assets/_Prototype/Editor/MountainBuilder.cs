@@ -17,17 +17,20 @@ namespace Prototype.EditorTools
     /// so larger i / j is closer to the viewer. Mountain levels per cell (row = j, column = i):
     ///
     ///          i: 0  1  2  3  4  5  6  7  8  9
-    ///    j  0     4  4  4  3c 3  2a 2  1  1  0      a  stairs L2-L3 (level 1 only)
+    ///    j  0     4  4  4  3c 3  2  2  1  1  0      a  stairs L2-L3 (level 1 only)
     ///       1     4  4  4  3b 3  2v 2  1  1  0      b  stairs L3-L4 (level 1 only)    c  chasm in level 2
-    ///       2     4  4  4  3c 3  2  2  1S 1  0      S  stairs (both levels)           v  vine spot / grown vine
-    ///       3     3r 3n 3  3  3  2  2  1  1  0      n  bush with the trapped bird     r  rubble ramp (level 2 only)
+    ///       2     4  4  4  T  T= 2  2  1S 1  0      S  stairs (both levels)           v  vine spot / grown vine
+    ///       3     3r 3n 3  3k 3  2a 2  1  1  0      n  bush with the trapped bird     r  rubble ramp (level 2 only)
     ///       4     3  3  3  3  3  2  2  1x 1x 0f     x  ravine in level 2 (fallen tree)  f  stranded fish
     ///       5     2  2  2  2  2r 2  2  1  1t 0      t  tree spot
-    ///       6     2  2  2  2  2  2  2  1  1  0
+    ///       6     2  2  2  2  2  2  2  1  1  0      T  trench (both levels)   =  rotating bridge   k  its winch
     ///       7     1r 1  1  1  1  1  1  1  1  0
     ///       8     1  1  1  1  1  1  1  1  1  0
-    ///       9     0  0  0  0  0  0  0  0S 0  0
+    ///       9     0  0  0  0  1  2  3  0P 0  0      P  stone-pillar steps   1 2 3  pressure plates that move them
     ///      10     0  0  0  0  0  0  0  0  0  0
+    ///
+    /// Puzzles (both levels, see BuildPuzzles): the L0-L1 stairs are four pillars toggled by three plates, and the
+    /// L3 strip beside the hut is cut off by a trench that only the rotating bridge spans.
     ///   11-12     river: bridge / big fish at i 7, stone ford at i 0-1
     ///   13-15     village
     ///
@@ -58,7 +61,7 @@ namespace Prototype.EditorTools
             ("Eye", "#2C2A28"), ("Player", "#F8F7F2"), ("Marker", "#BFE6FF"), ("Vine", "#3F9447"),
             // checkerboard partners so every cube reads on its own
             ("GrassDark", "#9DC458"), ("RockDark", "#968877"), ("SandDark", "#D8C797"), ("PitDark", "#45392E"),
-            ("RiverBedDark", "#668594"),
+            ("RiverBedDark", "#668594"), ("StoneDark", "#C6C0B4"),
             // extra shades used only by the low-poly models (their FBX materials are remapped onto these)
             ("BirdLight", "#F8D96A"), ("BirdWing", "#E2A52B"), ("FishFin", "#F7A35C"), ("FishBelly", "#FBD2A6"),
             ("VineStem", "#6B7F3A"), ("WoodLight", "#C99A62"), ("WoodDark", "#7E5634"),
@@ -83,6 +86,7 @@ namespace Prototype.EditorTools
             surface.useGeometry = NavMeshCollectGeometry.PhysicsColliders;
 
             BuildTerrain();
+            BuildPuzzles();
             BuildLevel1();
             BuildLevel2();
             BuildDecor();
@@ -109,6 +113,8 @@ namespace Prototype.EditorTools
 
         static bool IsChasm(int i, int j) => i == 3 && j <= 2;              // L3 strip beside the hut, gone in level 2
         static bool IsRavine(int i, int j) => (i == 7 || i == 8) && j == 4; // L1 strip, gone in level 2
+        static bool IsTrench(int i, int j) => (i == 3 || i == 4) && j == 2; // under the rotating bridge, both levels
+        static bool IsPillarCell(int i, int j) => i == 7 && j == 9;          // the stone-pillar steps fill this cell
 
         // ------------------------------------------------------------------ terrain (both eras)
 
@@ -123,7 +129,12 @@ namespace Prototype.EditorTools
             {
                 int top = MountainLevel(i, j);
                 string name = $"Cell_{i}_{j}";
-                if (IsChasm(i, j))
+                if (IsPillarCell(i, j)) continue;
+                if (IsTrench(i, j))
+                {
+                    Column(name, i, j, Base, 1, "Pit", cubes); // 4 m deep in both eras
+                }
+                else if (IsChasm(i, j))
                 {
                     Column(name, i, j, Base, 1, "Pit", cubes);               // chasm floor, 4 m below its rim
                     Column(name + "_Fill", i, j, 1, top, "Grass", pastFill); // still solid in level 1
@@ -151,7 +162,6 @@ namespace Prototype.EditorTools
             for (int j = 13; j <= 15; j++)
                 Column($"Village_{i}_{j}", i, j, Base, 0, "Sand", village);
 
-            CellStairs("Stairs_L0_L1", 7, 9, 0, StairDir.TowardMinusZ, "Stone", t);
             CellStairs("Stairs_L1_L2", 7, 2, 1, StairDir.TowardMinusX, "Stone", t);
 
             // bush on L3 where the bird is trapped (stays in both eras)
@@ -182,6 +192,97 @@ namespace Prototype.EditorTools
             Box("Door", new Vector3(3.6f, 8, 1.5f), new Vector3(3.68f, 9.5f, 2.5f), "Door", hut, false);
         }
 
+        // ------------------------------------------------------------------ puzzles (both eras, state carries over)
+
+        static void BuildPuzzles()
+        {
+            var pz = Group("Puzzles");
+
+            // 1) the L0-L1 stairs on cell (7, 9) are four stone pillars, lowest (S1) at the south edge z = 20.
+            //    Every step must be up to climb (a missing step leaves a 1 m rise). Plates on (4..6, 9) each toggle two.
+            var steps = Group("PillarSteps", pz);
+            var pillars = new RisingPillar[4];
+            int[] startUp = { 1, 0, 1, 0 };
+            for (int k = 0; k < 4; k++)
+            {
+                float z1 = 20f - k * 0.5f, z0 = z1 - 0.5f;
+                var go = new GameObject($"Step{k + 1}");
+                go.transform.SetParent(steps, false);
+                go.transform.position = new Vector3(15f, 0f, (z0 + z1) * 0.5f);
+                go.AddComponent<BoxCollider>();
+                var body = Box("Body", new Vector3(14f, -2f, z0), new Vector3(16f, 0f, z1), (k & 1) == 0 ? "Stone" : "StoneDark", go.transform, false);
+                var p = go.AddComponent<RisingPillar>();
+                p.id = $"step{k + 1}";
+                p.bottom = Base * C;
+                p.downTop = 0f;
+                p.upTop = (k + 1) * 0.5f;
+                p.footprint = new Vector2(C, 0.5f);
+                p.body = body.transform;
+                p.initialState = startUp[k];
+                p.solvedState = 1;
+                p.SetStateInstant(p.initialState);
+                pillars[k] = p;
+            }
+            Plate("PlateA", new Vector3(9, 0, 19), new[] { 0, 1 }, pillars, pz);
+            Plate("PlateB", new Vector3(11, 0, 19), new[] { 1, 2 }, pillars, pz);
+            Plate("PlateC", new Vector3(13, 0, 19), new[] { 2, 3 }, pillars, pz);
+
+            // 2) a plank bridge on a post in the trench (3..4, 2). Along Z it links the L3 terrace (4, 3) with the strip
+            //    beside the hut (4, 1); it starts turned along X. The winch is on the terrace side only, so level 1 always
+            //    ends with the bridge spanning the trench.
+            var bridgeGo = new GameObject("RotatingBridge");
+            bridgeGo.transform.SetParent(pz, false);
+            bridgeGo.transform.position = new Vector3(9, 6, 5);
+            Box("Plank", new Vector3(8.1f, 5.85f, 3.2f), new Vector3(9.9f, 6.12f, 6.8f), "Wood", bridgeGo.transform);
+            Box("EdgeL", new Vector3(8.1f, 6.12f, 3.2f), new Vector3(8.25f, 6.2f, 6.8f), "WoodDark", bridgeGo.transform, false);
+            Box("EdgeR", new Vector3(9.75f, 6.12f, 3.2f), new Vector3(9.9f, 6.2f, 6.8f), "WoodDark", bridgeGo.transform, false);
+            // post moves with the plank; it reaches 1 m into the trench floor so it still stands on it when raised
+            Shape(PrimitiveType.Cylinder, "Post", new Vector3(9, 3.425f, 5), new Vector3(0.6f, 2.425f, 0.6f), "Stone", bridgeGo.transform);
+            var bridge = bridgeGo.AddComponent<RotatingBridge>();
+            bridge.id = "bridge";
+            bridge.baseYaw = 0f;
+            bridge.restPosition = bridgeGo.transform.position;
+            bridge.initialState = 1;
+            bridge.solvedState = 0;
+            bridge.SetStateInstant(bridge.initialState);
+
+            var crankGo = Trigger("BridgeWinch", new Vector3(7.0f, 6, 6.6f), new Vector3(1.0f, 1.4f, 1.0f), pz);
+            Shape(PrimitiveType.Cylinder, "Post", new Vector3(7.0f, 6.4f, 6.6f), new Vector3(0.22f, 0.4f, 0.22f), "Wood", crankGo.transform);
+            var handle = Point("Handle", new Vector3(7.0f, 6.9f, 6.6f), crankGo.transform);
+            Shape(PrimitiveType.Cylinder, "Hub", handle.position, new Vector3(0.4f, 0.06f, 0.4f), "WoodDark", handle);
+            Box("SpokeX", new Vector3(6.45f, 6.86f, 6.56f), new Vector3(7.55f, 6.94f, 6.64f), "WoodDark", handle, false);
+            Box("SpokeZ", new Vector3(6.96f, 6.86f, 6.05f), new Vector3(7.04f, 6.94f, 7.15f), "WoodDark", handle, false);
+            var crank = crankGo.AddComponent<BridgeCrank>();
+            crank.prompt = "转动绞盘，旋转木桥";
+            crank.range = 0.7f;
+            crank.interactionPoint = Point("InteractionPoint", new Vector3(7.0f, 6, 7.45f), crankGo.transform);
+            crank.bridge = bridge;
+            crank.handle = handle;
+        }
+
+        /// <summary>A pressure plate at <paramref name="center"/> that toggles the given steps. Its dots, laid out
+        /// south to north like the steps, show which steps it moves.</summary>
+        static void Plate(string name, Vector3 center, int[] toggles, RisingPillar[] pillars, Transform parent)
+        {
+            var go = Trigger(name, center, new Vector3(1.4f, 0.5f, 1.4f), parent);
+            var top = Point("Top", center, go.transform);
+            Box("Slab", center + new Vector3(-0.65f, 0, -0.65f), center + new Vector3(0.65f, 0.05f, 0.65f), "Stone", top, false);
+            var targets = new RisingPillar[toggles.Length];
+            for (int n = 0; n < toggles.Length; n++) targets[n] = pillars[toggles[n]];
+            for (int k = 0; k < pillars.Length; k++)
+            {
+                float z = center.z + 0.45f - k * 0.3f;
+                bool on = System.Array.IndexOf(toggles, k) >= 0;
+                Box("Dot" + (k + 1), new Vector3(center.x - 0.1f, 0.05f, z - 0.1f), new Vector3(center.x + 0.1f, 0.08f, z + 0.1f), on ? "Marker" : "Pit", top, false);
+            }
+            var plate = go.AddComponent<PressurePlate>();
+            plate.prompt = "踩下石板";
+            plate.range = 0.35f;
+            plate.interactionPoint = Point("InteractionPoint", center, go.transform);
+            plate.targets = targets;
+            plate.top = top;
+        }
+
         // ------------------------------------------------------------------ level 1 (past)
 
         static void BuildLevel1()
@@ -189,7 +290,7 @@ namespace Prototype.EditorTools
             var p = Group("Level1_Past", null, EraMask.PastOnly);
 
             // the two stairs the landslides take away in level 2
-            CellStairs("Stairs_L2_L3", 5, 0, 2, StairDir.TowardMinusX, "Stone", p);
+            CellStairs("Stairs_L2_L3", 5, 3, 2, StairDir.TowardMinusX, "Stone", p); // lands south of the trench
             CellStairs("Stairs_L3_L4", 3, 1, 3, StairDir.TowardMinusX, "Stone", p);
 
             // narrow wooden bridge over the river (one cube wide)
@@ -291,8 +392,8 @@ namespace Prototype.EditorTools
             Rock(dmg, new Vector3(7.2f, 2.25f, 4.4f), 0.6f);
             Rock(dmg, new Vector3(15.2f, -0.75f, 9), 0.7f);
             Rock(dmg, new Vector3(17, -0.7f, 8.8f), 0.8f);
-            Rock(dmg, new Vector3(11, 4.25f, 0.9f), 0.7f);
-            Rock(dmg, new Vector3(11.6f, 4.2f, 1.6f), 0.5f);
+            Rock(dmg, new Vector3(10.7f, 4.25f, 6.5f), 0.7f);
+            Rock(dmg, new Vector3(11.3f, 4.2f, 7.5f), 0.5f);
             Box("BridgeStubL", new Vector3(14.0f, -0.3f, 21.4f), new Vector3(14.4f, 0.35f, 21.8f), "Wood", dmg, false);
             Box("BridgeStubR", new Vector3(15.6f, -0.3f, 26.2f), new Vector3(16.0f, 0.35f, 26.6f), "Wood", dmg, false);
 
