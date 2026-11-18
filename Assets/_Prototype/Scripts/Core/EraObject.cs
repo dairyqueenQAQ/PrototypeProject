@@ -8,6 +8,8 @@ namespace Prototype
         public EraMask era = EraMask.Both;
         [Tooltip("All of these flags must be set for the object to appear.")]
         public ProgressFlags requires = ProgressFlags.None;
+        [Tooltip("In level 2, hidden once any of these flags is set (e.g. the old stump, replaced by the big tree).")]
+        public ProgressFlags futureHiddenBy = ProgressFlags.None;
 
         public bool IsVisibleIn(Era current, ProgressFlags flags)
         {
@@ -15,6 +17,7 @@ namespace Prototype
                       || (era == EraMask.PastOnly && current == Era.Past)
                       || (era == EraMask.FutureOnly && current == Era.Future);
             if (on && requires != ProgressFlags.None) on = (flags & requires) == requires;
+            if (on && current == Era.Future && futureHiddenBy != ProgressFlags.None) on = (flags & futureHiddenBy) == 0;
             return on;
         }
 

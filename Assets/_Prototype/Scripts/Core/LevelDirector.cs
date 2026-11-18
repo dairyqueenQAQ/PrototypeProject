@@ -7,8 +7,9 @@ using UnityEngine.SceneManagement;
 namespace Prototype
 {
     /// <summary>
-    /// Owns the run: applies the era to the mountain, rebuilds the NavMesh, places the player,
-    /// plays the time-skip between level 1 and level 2, and handles the ending and restarts.
+    /// Owns the run: applies the era to the pyramid, rebuilds the NavMesh, places the player,
+    /// plays the time-skip (turning the clock on top) between level 1 and level 2,
+    /// and the ending (the whale carries the player away) and restarts.
     /// </summary>
     public class LevelDirector : MonoBehaviour
     {
@@ -29,6 +30,8 @@ namespace Prototype
         HUD hud;
         bool busy;
         bool ended;
+        string toast;
+        float toastUntil;
 
         public Era CurrentEra => GameProgress.Era;
         public ProgressFlags Flags => GameProgress.Flags;
@@ -55,20 +58,20 @@ namespace Prototype
         {
             hud.SetFade(1f);
             player.Lock();
-            hud.SetCenter(era == Era.Past ? "第一关\n回到山顶的小屋" : "第二关\n很多年以后，回到山下", 1f);
-            yield return new WaitForSeconds(0.6f);
+            yield return new WaitForSeconds(0.4f);
             yield return hud.FadeTo(0f, 1.0f);
-            yield return new WaitForSeconds(0.8f);
-            yield return hud.FadeCenter(0f, 0.8f);
             player.Unlock();
         }
+
 
         public void SetupWorld(Era era, ProgressFlags flags)
         {
             GameProgress.Era = era;
             GameProgress.Flags = flags;
+            Inventory.Clear(); // every level (and every restart) starts with an empty item bar
             EraObject.ApplyAll(mountainRoot, era, flags);
             PuzzleMechanism.ApplyForEra(mountainRoot, era);
+            EraMaterialSwap.ApplyAll(mountainRoot, era);
             Physics.SyncTransforms();
             surface.BuildNavMesh();
             foreach (var link in mountainRoot.GetComponentsInChildren<NavMeshLink>()) link.UpdateLink();
@@ -93,13 +96,23 @@ namespace Prototype
             RefreshCounter();
         }
 
+        /// <summary>A short message in the hint line (e.g. "the vine looks thirsty").</summary>
+        public void Toast(string text, float seconds = 2.5f)
+        {
+            toast = text;
+            toastUntil = Time.time + seconds;
+        }
+
         void RefreshCounter()
         {
             var f = GameProgress.Flags;
             if (GameProgress.Era == Era.Past)
-                hud.SetCounter($"小动物 {GameProgress.AnimalsRescued(f)}/2   ·   植物 {GameProgress.PlantsPlanted(f)}/2");
-            else
-                hud.SetCounter("很多年以后   ·   回到山下的村子");
+            {
+                int fish = GameProgress.Has(f, ProgressFlags.FishRescued) ? 1 : 0;
+                int vine = GameProgress.Has(f, ProgressFlags.VinePlanted) ? 1 : 0;
+                hud.SetCounter($"放生小鱼 {fish}/1   ·   浇灌藤蔓 {vine}/1");
+            }
+            else hud.SetCounter("很多年以后   ·   去那片金色的光芒处");
         }
 
         void Update()
@@ -109,8 +122,9 @@ namespace Prototype
             if (!busy && !ended)
             {
                 string hint = "";
-                if (player.Hovered) hint = "点击：" + player.Hovered.GetPrompt(player);
-                else if (player.Carried) hint = "抱着小鱼：点击河边，把它放回河里";
+                if (Time.time < toastUntil) hint = toast;
+                else if (player.Hovered) hint = "点击：" + player.Hovered.GetPrompt(player);
+                else if (player.Carried) hint = player.Carried.CarryHint;
                 hud.SetHint(hint);
             }
 
@@ -123,6 +137,9 @@ namespace Prototype
             if (kb.f2Key.wasPressedThisFrame) DebugJump(Era.Future, ProgressFlags.None);
 #endif
         }
+
+        /// <summary>The RESTART button: back to the very beginning of level 1.</summary>
+        public void RestartFromBeginning() => Restart(Era.Past);
 
         void Restart(Era era)
         {
@@ -138,11 +155,25 @@ namespace Prototype
             SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
         }
 
+        /// <summary>The clock on top was turned: time goes by, level 2 begins.</summary>
+        public void OnClockTurned()
+        {
+            if (busy || ended || GameProgress.Era != Era.Past) return;
+            StartCoroutine(TimeSkip());
+        }
+
+        /// <summary>The whale has carried the player away: the game ends.</summary>
+        public void OnFinale()
+        {
+            if (ended) return;
+            StartCoroutine(Ending());
+        }
+
         public void OnGoalReached(GoalZone.Kind kind)
         {
             if (busy || ended) return;
-            if (kind == GoalZone.Kind.Hut && GameProgress.Era == Era.Past) StartCoroutine(TimeSkip());
-            else if (kind == GoalZone.Kind.Village && GameProgress.Era == Era.Future) StartCoroutine(Ending());
+            if (GameProgress.Era == Era.Past) StartCoroutine(TimeSkip());
+            else StartCoroutine(Ending());
         }
 
         IEnumerator TimeSkip()
@@ -151,34 +182,26 @@ namespace Prototype
             player.Lock();
             hud.SetHint("");
             yield return hud.FadeTo(1f, 1.4f);
-            yield return hud.ShowCenter("推门进屋，躺下休息……", 0.8f, 1.2f, 0.8f);
-            yield return hud.ShowCenter("很多很多年过去了……", 1.0f, 1.8f, 0.8f);
+            yield return new WaitForSeconds(1.0f);
 
             PuzzleMechanism.Snapshot(mountainRoot); // level 2 keeps the puzzles as level 1 left them
             SetupWorld(Era.Future, GameProgress.Flags);
             player.Lock(); // SetupWorld's Teleport cleared locks; keep the player still during the fade-in.
 
-            hud.SetCenter("醒来时，山路已经变了样\n\n第二关 · 回到山下", 0f);
-            yield return hud.FadeCenter(1f, 0.8f);
-            yield return new WaitForSeconds(1.6f);
+            yield return new WaitForSeconds(0.6f);
             yield return hud.FadeTo(0f, 1.4f);
-            yield return hud.FadeCenter(0f, 0.8f);
             player.Unlock();
             busy = false;
         }
 
         IEnumerator Ending()
         {
+            // no closing screen: the whale swims away with the player; RESTART (top-right) or N starts over
             ended = true;
             player.Lock();
             hud.SetHint("");
-            var f = GameProgress.Flags;
-            yield return hud.FadeTo(0.75f, 1.2f);
-            hud.SetCenter(
-                "回到了山下的村子\n\n" +
-                $"第一关救助了 {GameProgress.AnimalsRescued(f)}/2 只小动物，种下了 {GameProgress.PlantsPlanted(f)}/2 株植物\n\n" +
-                "R 重玩第二关   ·   N 从头开始", 0f);
-            yield return hud.FadeCenter(1f, 1f);
+            yield break;
         }
     }
 }
+

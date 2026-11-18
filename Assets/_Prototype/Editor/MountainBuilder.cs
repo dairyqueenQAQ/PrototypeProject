@@ -9,43 +9,64 @@ using UnityEngine.Rendering;
 namespace Prototype.EditorTools
 {
     /// <summary>
-    /// Builds the mountain for both eras from code (menu: Prototype/Rebuild Mountain).
+    /// Builds the stepped pyramid for both eras from code (menu: Prototype/Rebuild Mountain).
     /// Everything it makes lives under "Mountain_Generated" and "Prototype_Runtime"; rebuilding replaces both.
     ///
-    /// The terrain is a grid of 2 m cubes, Monument Valley style. Cell (i, j) covers x [2i, 2i+2] and z [2j, 2j+2];
-    /// level L means the walkable top is at y = 2L. Terraces wrap the back corner (0, 0); the camera looks from +X+Z,
-    /// so larger i / j is closer to the viewer. Mountain levels per cell (row = j, column = i):
+    /// Layout (from the sketch, layout v2). The terrain is a 14 x 14 grid of 2 m cube columns rising out of the sea;
+    /// cell (i, j) covers x [2i, 2i+2], z [2j, 2j+2]; tier L has its walkable top at y = 2L. The camera looks from +X+Z,
+    /// so the +Z faces are on the right of the screen and the +X faces on the left. Tier by ring d = distance to the edge:
+    ///     d 0-1 -> tier 1 (y 2)   d 2-3 -> tier 2 (y 4)   d 4 -> tier 3 (y 6)   d 5 -> tier 4 (y 8)   d 6 -> tier 5 (y 10, top)
     ///
-    ///          i: 0  1  2  3  4  5  6  7  8  9
-    ///    j  0     4  4  4  3c 3  2  2  1  1  0      a  stairs L2-L3 (level 1 only)
-    ///       1     4  4  4  3b 3  2v 2  1  1  0      b  stairs L3-L4 (level 1 only)    c  chasm in level 2
-    ///       2     4  4  4  T  T= 2  2  1S 1  0      S  stairs (both levels)           v  vine spot / grown vine
-    ///       3     3r 3n 3  3k 3  2a 2  1  1  0      n  bush with the trapped bird     r  rubble ramp (level 2 only)
-    ///       4     3  3  3  3  3  2  2  1x 1x 0f     x  ravine in level 2 (fallen tree)  f  stranded fish
-    ///       5     2  2  2  2  2r 2  2  1  1t 0      t  tree spot
-    ///       6     2  2  2  2  2  2  2  1  1  0      T  trench (both levels)   =  rotating bridge   k  its winch
-    ///       7     1r 1  1  1  1  1  1  1  1  0
-    ///       8     1  1  1  1  1  1  1  1  1  0
-    ///       9     0  0  0  0  1  2  3  0P 0  0      P  stone-pillar steps   1 2 3  pressure plates that move them
-    ///      10     0  0  0  0  0  0  0  0  0  0
-    ///
-    /// Puzzles (both levels, see BuildPuzzles): the L0-L1 stairs are four pillars toggled by three plates, and the
-    /// L3 strip beside the hut is cut off by a trench that only the rotating bridge spans.
-    ///   11-12     river: bridge / big fish at i 7, stone ford at i 0-1
-    ///   13-15     village
-    ///
-    /// The hut sits on cells (0-1, 0-1) of the L4 plateau with its door facing +X.
+    ///   A  dock (y 0) in front of the +Z side, x 0-16, z 32-38: player start, stranded fish, water to fill the bottle
+    ///   B  stepping stones from the dock up to tier 1 (x 13-15.5, z 28-32)
+    ///   C  empty water bottle on tier 1 (+Z side)
+    ///   D  tier 1 cut through on the +X side (z 10-12); left of it (smaller z) the shining golden spot, only reachable later by the vine
+    ///   E  valve on the tier-2 wall; it lowers the draw bridge that joins tier 2 (z 24) and the tower F on the dock (z 32), both at y 4
+    ///   G  withered vine at the foot of the tier-3 cliff (+X side); next to it (smaller z) a broken log up to tier 3 that breaks after use
+    ///   H  pile of rocks from tier 3 up to tier 4 (+Z side), climbed like the stump
+    ///   I  tree stump against the top block (tier 4 to 5), with a bird's nest beside it
+    ///      the clock on top turns the time: level 2 (same terrain, green, overgrown)
+    ///   level 2: the big bird on top flies the player down a tier; the grown vine links tiers 3-2-1 down to the golden spot;
+    ///            touching it brings the whale, which carries the player away.
     /// </summary>
     public static class MountainBuilder
     {
         public const string RootName = "Mountain_Generated";
         public const string RuntimeName = "Prototype_Runtime";
+        public const int LayoutVersion = 10;
         const string MatFolder = "Assets/_Prototype/Materials";
         const string ArtSetPath = "Assets/_Prototype/Art/ArtSet.asset";
+        const string SceneName = "Mountain";
 
         const float C = 2f;       // cube size
-        const int Base = -1;      // every column starts one cube below y = 0 (the island's floating base)
-        const float CapH = 0.25f; // grass / sand cap on the top cube of a column
+        const int N = 14;         // pyramid cells per side
+        const int Base = -1;      // every column starts one cube below y = 0
+        const float CapH = 0.25f; // grass cap on the top cube of a column
+
+        // key positions (ground points), shared with PathValidator
+        public static readonly Vector3 PastSpawn = new Vector3(8.5f, 0, 36.6f);
+        public static readonly Vector3 FutureSpawn = new Vector3(14.6f, 10, 15.2f);
+        public static readonly Vector3 FishPoint = new Vector3(11.5f, 0, 35.0f);
+        // the shore slope running from dock A into the sea (towards the camera): fish release and bottle filling
+        public static readonly Vector3 ShorePoint = new Vector3(10f, -0.4f, 39.2f);
+        public static readonly Vector3 ReleasePoint = ShorePoint;
+        public static readonly Vector3 FillPoint = ShorePoint;
+        public static readonly Vector3 BottlePoint = new Vector3(19.5f, 2, 25.4f);
+        public static readonly Vector3 ValvePoint = new Vector3(9.2f, 2, 25.2f);
+        public static readonly Vector3 L2BridgeEnd = new Vector3(6f, 4, 22.5f);
+        public static readonly Vector3 VinePoint = new Vector3(21.6f, 4, 13f);
+        public static readonly Vector3 LogBottom = new Vector3(22.6f, 4, 10f);
+        public static readonly Vector3 LogTop = new Vector3(19.0f, 6, 10f);
+        public static readonly Vector3 RockBottom = new Vector3(17.0f, 6, 19.4f);
+        public static readonly Vector3 RockTop = new Vector3(15.0f, 8, 17.2f);
+        public static readonly Vector3 StumpBottom = new Vector3(17.5f, 8, 13.9f);
+        public static readonly Vector3 StumpTop = new Vector3(15.2f, 10, 13f);
+        public static readonly Vector3 ClockPoint = new Vector3(14.9f, 10, 14.9f);
+        public static readonly Vector3 BirdPoint = new Vector3(13.7f, 10, 14.3f);
+        public static readonly Vector3 BirdDrop = new Vector3(15f, 8, 17.1f);
+        public static readonly Vector3 NestSide = new Vector3(17f, 8, 16.6f);
+        public static readonly Vector3 VineTop = new Vector3(19.0f, 6, 13f);
+        public static readonly Vector3 GoldenPoint = new Vector3(26.4f, 2, 5.2f);
 
         static Transform root;
         static ArtSet art;
@@ -53,18 +74,33 @@ namespace Prototype.EditorTools
 
         static readonly (string name, string hex)[] Palette =
         {
-            ("Grass", "#A9CF62"), ("Rock", "#A99C8C"), ("Sand", "#E3D3A6"), ("Water", "#62B6E8"),
+            ("Grass", "#8FC660"), ("Rock", "#A99C8C"), ("Sand", "#E3D3A6"), ("Water", "#62B6E8"),
             ("RiverBed", "#6F8E9C"), ("Wood", "#B07A45"), ("Stone", "#D5D0C6"), ("Rubble", "#97918A"),
             ("Soil", "#7A5636"), ("Pit", "#4E4034"), ("Leaf", "#4E9A4F"), ("LeafLight", "#7DBB5C"),
             ("Trunk", "#8A5D3B"), ("HutWall", "#F1E6CF"), ("Roof", "#E2574A"), ("Door", "#5A4632"),
             ("Net", "#F7F7F7"), ("Bird", "#F4C431"), ("Beak", "#E8833A"), ("Fish", "#F27A32"),
             ("Eye", "#2C2A28"), ("Player", "#F8F7F2"), ("Marker", "#BFE6FF"), ("Vine", "#3F9447"),
             // checkerboard partners so every cube reads on its own
-            ("GrassDark", "#9DC458"), ("RockDark", "#968877"), ("SandDark", "#D8C797"), ("PitDark", "#45392E"),
+            ("GrassDark", "#83BA56"), ("RockDark", "#968877"), ("SandDark", "#D8C797"), ("PitDark", "#45392E"),
             ("RiverBedDark", "#668594"), ("StoneDark", "#C6C0B4"),
             // extra shades used only by the low-poly models (their FBX materials are remapped onto these)
             ("BirdLight", "#F8D96A"), ("BirdWing", "#E2A52B"), ("FishFin", "#F7A35C"), ("FishBelly", "#FBD2A6"),
             ("VineStem", "#6B7F3A"), ("WoodLight", "#C99A62"), ("WoodDark", "#7E5634"),
+            // layout v2: withered past, lush future, props
+            ("DryGrass", "#C9B26A"), ("DryGrassDark", "#BBA35E"), ("DeadWood", "#8C6A48"), ("DryReed", "#B79A58"),
+            ("Gold", "#F2B21B"), ("Whale", "#5F7F8C"), ("WhaleBelly", "#C8D6DA"), ("Bottle", "#DCEFF5"),
+            ("BottleCap", "#3A7BD5"), ("WaterDrop", "#3FA2E0"), ("Bubble", "#FFFFFF"), ("Moss", "#6E9F45"),
+            ("Palm", "#3C8C44"), ("PalmLight", "#79C05A"), ("ClockFace", "#F7F1E3"), ("ClockRim", "#6B4A2E"),
+            ("Valve", "#A4532E"), ("Feather", "#F2A23A"), ("FeatherLight", "#FFD36B"), ("Flower", "#F48FB1"),
+            ("FlowerYellow", "#FFE066"),
+            // layout v4: textured terrain, glass bottle, grass blades
+            ("GroundDry", "#FFFFFF"), ("GroundLush", "#FFFFFF"), ("CliffDry", "#FFFFFF"), ("CliffLush", "#FFFFFF"),
+            ("Glass", "#E4F6FC"), ("WaterFill", "#2F95E6"),
+            ("GrassBlade", "#5C9C3D"), ("GrassBladeLight", "#8DC75A"), ("DryBlade", "#B29651"), ("DryBladeLight", "#D3BD7E"),
+            // layout v6: weathered wood for the abandoned pier, tower and bridge
+            ("OldWood", "#8B7A63"), ("OldWoodDark", "#5E5040"), ("OldWoodLight", "#A69378"),
+            // layout v8: bark trunks, the hatching egg
+            ("Bark", "#6A4A33"), ("WoodInner", "#CFA874"), ("Egg", "#F3ECDC"), ("EggSpeck", "#B8A586"), ("Crack", "#4E3F31"),
         };
 
         // ------------------------------------------------------------------ entry
@@ -81,207 +117,408 @@ namespace Prototype.EditorTools
             LoadMaterials();
             art = AssetDatabase.LoadAssetAtPath<ArtSet>(ArtSetPath); // optional: without it everything stays greybox
             root = new GameObject(RootName).transform;
+            root.gameObject.AddComponent<LayoutMarker>().version = LayoutVersion;
             var surface = root.gameObject.AddComponent<NavMeshSurface>();
             surface.collectObjects = CollectObjects.Children;
             surface.useGeometry = NavMeshCollectGeometry.PhysicsColliders;
+            var swap = root.gameObject.AddComponent<EraMaterialSwap>();
+            swap.past = new[] { mats["DryGrass"], mats["DryGrassDark"], mats["GroundDry"], mats["CliffDry"] };
+            swap.future = new[] { mats["Grass"], mats["GrassDark"], mats["GroundLush"], mats["CliffLush"] };
 
             BuildTerrain();
-            BuildPuzzles();
+            BuildBridge();
+            BuildLandmarks();
             BuildLevel1();
             BuildLevel2();
-            BuildDecor();
+            BuildDecorPast();
+            BuildDecorFuture();
             BuildRuntime(surface);
 
+            swap.Apply(Era.Past);
             EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
-            Debug.Log("[MountainBuilder] Mountain rebuilt.");
+            Debug.Log("[MountainBuilder] Pyramid (layout v2) rebuilt.");
+        }
+
+        /// <summary>After a script reload, rebuilds the open Mountain scene once if it still holds the old layout.</summary>
+        [InitializeOnLoadMethod]
+        static void AutoUpgrade()
+        {
+            EditorApplication.delayCall += () =>
+            {
+                if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+                var scene = EditorSceneManager.GetActiveScene();
+                if (!scene.IsValid() || scene.name != SceneName) return;
+                var existing = GameObject.Find(RootName);
+                var marker = existing ? existing.GetComponent<LayoutMarker>() : null;
+                if (marker && marker.version >= LayoutVersion) return;
+                Debug.Log("[MountainBuilder] Old layout found in the Mountain scene: rebuilding it from the new sketch.");
+                Build();
+                EditorSceneManager.SaveScene(scene);
+            };
         }
 
         // ------------------------------------------------------------------ grid
 
-        /// <summary>World point from cell coordinates (i, j may be fractional) and a world height.</summary>
         static Vector3 P(float i, float j, float y) => new Vector3(i * C, y, j * C);
 
-        /// <summary>Top level of a mountain cell (shared by both eras before the chasm / ravine are cut out).</summary>
-        static int MountainLevel(int i, int j)
+        const int NZ = 19; // rows 0-13 the island, 14-15 sea (stepping stones), 16-18 dock A
+
+        /// <summary>
+        /// Level of every cell (row = j, column = i): '.' sea, '0' a low rock ledge just above the water, 1-5 tiers.
+        /// The camera never sees the -X / -Z sides, so most of them are cut away to the sea, with a ridge rising
+        /// behind the top. Every cell on the player's routes keeps its original level.
+        /// </summary>
+        static readonly string[] Map =
         {
-            if (i <= 2 && j <= 2) return 4; // hut plateau
-            if (i <= 4 && j <= 4) return 3;
-            if (i <= 6 && j <= 6) return 2;
-            if (i <= 8 && j <= 8) return 1;
-            return 0;                        // front ledge (j 9-10) and east ledge (i 9)
+            "...........110", // j 0    golden ledge (i 11-13) runs to here
+            "...........111", // j 1
+            "........111111", // j 2
+            "....1111111111", // j 3
+            "....5443332211", // j 4    back ridge (i 4-6), vine foot at (11, 4) / (12, 4)
+            "....45544322..", // j 5    gap D at (12-13, 5)
+            "..114555432211", // j 6
+            "..11345543220.", // j 7    a little cove on the +X shore
+            "..11344443221.", // j 8
+            "..113333332211", // j 9
+            "..222222222211", // j 10
+            "..222222222211", // j 11
+            "..111111111110", // j 12
+            "..11111111110.", // j 13
+            "..............", // j 14
+            "..............", // j 15
+            ".0000000......", // j 16   dock A (now a rocky, sandy ledge)
+            ".0000000......", // j 17
+            "00000000......", // j 18
+        };
+
+        /// <summary>Walkable level of a cell, or int.MinValue for open sea.</summary>
+        public static int Tier(int i, int j)
+        {
+            if (i < 0 || j < 0 || i >= N || j >= NZ) return int.MinValue;
+            char c = Map[j][i];
+            return c == '.' ? int.MinValue : c - '0';
         }
 
-        static bool IsChasm(int i, int j) => i == 3 && j <= 2;              // L3 strip beside the hut, gone in level 2
-        static bool IsRavine(int i, int j) => (i == 7 || i == 8) && j == 4; // L1 strip, gone in level 2
-        static bool IsTrench(int i, int j) => (i == 3 || i == 4) && j == 2; // under the rotating bridge, both levels
-        static bool IsPillarCell(int i, int j) => i == 7 && j == 9;          // the stone-pillar steps fill this cell
+        static bool Exists(int i, int j) => Tier(i, j) != int.MinValue;
 
         // ------------------------------------------------------------------ terrain (both eras)
 
         static void BuildTerrain()
         {
             var t = Group("Terrain");
-            var cubes = Group("Cubes", t);
-            var pastFill = Group("PastOnly_Fill", t, EraMask.PastOnly);
-
-            for (int i = 0; i <= 9; i++)
-            for (int j = 0; j <= 10; j++)
+            // walkable / blocking shape: plain box colliders per cell (what the NavMesh sees)
+            var cubes = Group("PyramidColliders", t);
+            for (int i = 0; i < N; i++)
+            for (int j = 0; j < NZ; j++)
             {
-                int top = MountainLevel(i, j);
-                string name = $"Cell_{i}_{j}";
-                if (IsPillarCell(i, j)) continue;
-                if (IsTrench(i, j))
-                {
-                    Column(name, i, j, Base, 1, "Pit", cubes); // 4 m deep in both eras
-                }
-                else if (IsChasm(i, j))
-                {
-                    Column(name, i, j, Base, 1, "Pit", cubes);               // chasm floor, 4 m below its rim
-                    Column(name + "_Fill", i, j, 1, top, "Grass", pastFill); // still solid in level 1
-                }
-                else if (IsRavine(i, j))
-                {
-                    var r = Group(name, cubes);
-                    Box("Floor", P(i, j, -2f), P(i + 1, j + 1, -1.2f), Shade("Rock", i, j, Base), r);
-                    Box("FloorTop", P(i, j, -1.2f), P(i + 1, j + 1, -1f), Shade("Pit", i, j, 0), r);
-                    var fill = Group(name + "_Fill", pastFill);
-                    Box("FillBase", P(i, j, -1f), P(i + 1, j + 1, 0f), Shade("Rock", i, j, Base), fill);
-                    Column("FillTop", i, j, 0, 1, "Grass", fill);
-                }
-                else Column(name, i, j, Base, top, "Grass", cubes);
+                if (!Exists(i, j)) continue;
+                ColliderColumn($"Cell_{i}_{j}", i, j, Base, Tier(i, j), cubes);
             }
+            // what you see: one sculpted mesh with uneven cliffs and crumbled edges, textured per era
+            var mesh = Sculpt.Save(Sculpt.Pyramid(N, NZ, C, Base * C,
+                (i, j) => Exists(i, j) ? Tier(i, j) * C : float.NegativeInfinity, CalmZones()), "PyramidMesh");
+            var vis = new GameObject("PyramidVisual");
+            vis.transform.SetParent(t, false);
+            vis.AddComponent<MeshFilter>().sharedMesh = mesh;
+            vis.AddComponent<MeshRenderer>().sharedMaterials = new[] { mats["GroundDry"], mats["CliffDry"] };
 
-            var river = Group("River", t);
-            for (int i = 0; i <= 9; i++)
-            for (int j = 11; j <= 12; j++)
-                Box($"Bed_{i}_{j}", P(i, j, -2f), P(i + 1, j + 1, -1.4f), Shade("RiverBed", i, j, 0), river, false);
-            Box("Water", P(0, 11, -1.4f), P(10, 13, -0.6f), "Water", river, false);
+            // A: the ledge itself is part of the sculpted island; what is left of an old pier lies on it
+            var dock = Group("Dock_A", t);
+            AbandonedPier(dock);
+            ShoreRamp(dock);
 
-            var village = Group("Village", t);
-            for (int i = 0; i <= 9; i++)
-            for (int j = 13; j <= 15; j++)
-                Column($"Village_{i}_{j}", i, j, Base, 0, "Sand", village);
-
-            CellStairs("Stairs_L1_L2", 7, 2, 1, StairDir.TowardMinusX, "Stone", t);
-
-            // bush on L3 where the bird is trapped (stays in both eras)
-            var bush = Group("Bush", t);
-            var bushBlock = Box("BushBlock", new Vector3(2.3f, 6, 6.3f), new Vector3(3.7f, 7.2f, 7.7f), "Leaf", bush);
-            var bushArt = Art(a => a.bush);
-            if (bushArt)
-            {
-                HideMesh(bushBlock);
-                Visual(bushArt, "BushModel", bush, new Vector3(3, 6, 7), 0, Vector3.one * 0.6f);
-            }
-            else Shape(PrimitiveType.Sphere, "BushTop", new Vector3(3, 7.2f, 7), new Vector3(1.4f, 0.8f, 1.4f), "Leaf", bush);
-
-            // hut on the L4 plateau (stays in both eras), door facing +X at z = 2
-            var hut = Group("Hut", t);
-            var walls = Box("Walls", new Vector3(0.8f, 8, 0.6f), new Vector3(3.6f, 10.2f, 3.4f), "HutWall", hut);
-            var hutArt = Art(a => a.hut);
-            if (hutArt)
-            {
-                // model walls are 1.3 (x) x 0.9 (z) with the door facing +Z: turned to +X and scaled onto the 2.8 x 2.8 walls
-                HideMesh(walls);
-                Visual(hutArt, "HutModel", hut, new Vector3(2.2f, 8, 2.0f), 90, new Vector3(2.15f, 2.4f, 3.11f));
-                return;
-            }
-            Box("RoofLow", new Vector3(0.5f, 10.2f, 0.3f), new Vector3(3.9f, 10.7f, 3.7f), "Roof", hut, false);
-            Box("RoofHigh", new Vector3(1.2f, 10.7f, 1.0f), new Vector3(3.2f, 11.2f, 3.0f), "Roof", hut, false);
-            Box("RoofTop", new Vector3(1.8f, 11.2f, 1.6f), new Vector3(2.6f, 11.6f, 2.4f), "Roof", hut, false);
-            Box("Door", new Vector3(3.6f, 8, 1.5f), new Vector3(3.68f, 9.5f, 2.5f), "Door", hut, false);
+            // the sea
+            Box("Sea", new Vector3(-40, -1.4f, -40), new Vector3(80, -0.6f, 80), "Water", t, false);
         }
 
-        // ------------------------------------------------------------------ puzzles (both eras, state carries over)
-
-        static void BuildPuzzles()
+        /// <summary>Places where a prop sits against a cliff, so the cliff stays nearly flat there.</summary>
+        static List<Rect> CalmZones() => new List<Rect>
         {
-            var pz = Group("Puzzles");
+            new Rect(19.6f, 11.4f, 1.0f, 3.2f),  // G / grown vine on the tier-3 face
+            new Rect(23.6f, 6.4f, 0.8f, 3.2f),   // grown vine on the tier-2 face
+            new Rect(19.6f, 8.8f, 0.8f, 2.4f),   // the broken log
+            new Rect(4.0f, 23.6f, 6.8f, 0.8f),   // bridge abutment and valve E
+            new Rect(15.6f, 11.6f, 0.8f, 2.8f),  // stump I
+            new Rect(13.6f, 17.6f, 4.4f, 0.8f),  // rock pile H
+            new Rect(12.6f, 27.6f, 3.2f, 0.8f),  // stepping stones B landing
+        };
 
-            // 1) the L0-L1 stairs on cell (7, 9) are four stone pillars, lowest (S1) at the south edge z = 20.
-            //    Every step must be up to climb (a missing step leaves a 1 m rise). Plates on (4..6, 9) each toggle two.
-            var steps = Group("PillarSteps", pz);
-            var pillars = new RisingPillar[4];
-            int[] startUp = { 1, 0, 1, 0 };
-            for (int k = 0; k < 4; k++)
-            {
-                float z1 = 20f - k * 0.5f, z0 = z1 - 0.5f;
-                var go = new GameObject($"Step{k + 1}");
-                go.transform.SetParent(steps, false);
-                go.transform.position = new Vector3(15f, 0f, (z0 + z1) * 0.5f);
-                go.AddComponent<BoxCollider>();
-                var body = Box("Body", new Vector3(14f, -2f, z0), new Vector3(16f, 0f, z1), (k & 1) == 0 ? "Stone" : "StoneDark", go.transform, false);
-                var p = go.AddComponent<RisingPillar>();
-                p.id = $"step{k + 1}";
-                p.bottom = Base * C;
-                p.downTop = 0f;
-                p.upTop = (k + 1) * 0.5f;
-                p.footprint = new Vector2(C, 0.5f);
-                p.body = body.transform;
-                p.initialState = startUp[k];
-                p.solvedState = 1;
-                p.SetStateInstant(p.initialState);
-                pillars[k] = p;
-            }
-            Plate("PlateA", new Vector3(9, 0, 19), new[] { 0, 1 }, pillars, pz);
-            Plate("PlateB", new Vector3(11, 0, 19), new[] { 1, 2 }, pillars, pz);
-            Plate("PlateC", new Vector3(13, 0, 19), new[] { 2, 3 }, pillars, pz);
+        /// <summary>An invisible box collider for one cell, from level <paramref name="from"/> to <paramref name="to"/>.</summary>
+        static void ColliderColumn(string name, int i, int j, int from, int to, Transform parent)
+        {
+            var g = new GameObject(name).transform;
+            g.SetParent(parent, false);
+            g.position = new Vector3((i + 0.5f) * C, 0f, (j + 0.5f) * C);
+            var bc = g.gameObject.AddComponent<BoxCollider>();
+            bc.center = new Vector3(0f, (from + to) * 0.5f * C, 0f);
+            bc.size = new Vector3(C, (to - from) * C, C);
+        }
 
-            // 2) a plank bridge on a post in the trench (3..4, 2). Along Z it links the L3 terrace (4, 3) with the strip
-            //    beside the hut (4, 1); it starts turned along X. The winch is on the terrace side only, so level 1 always
-            //    ends with the bridge spanning the trench.
-            var bridgeGo = new GameObject("RotatingBridge");
+        // ------------------------------------------------------------------ E / F: draw bridge at tier-2 height (both eras)
+
+        static void BuildBridge()
+        {
+            var pz = Group("Bridge_EF");
+
+            // F: a timber tower on the dock, top at y 4, with stairs up from the dock
+            var f = Group("Tower_F", pz);
+            var fCol = Box("Collider", new Vector3(4.5f, -2f, 32f), new Vector3(7.5f, 4f, 35f), "OldWood", f);
+            HideMesh(fCol);
+            Box("Deck", new Vector3(4.4f, 3.75f, 31.95f), new Vector3(7.6f, 4.0f, 35.1f), "OldWood", f, false);
+            foreach (var (x, z) in new[] { (4.5f, 32f), (7.2f, 32f), (4.5f, 34.7f), (7.2f, 34.7f) })
+                Box("Post", new Vector3(x, -0.6f, z), new Vector3(x + 0.3f, 3.75f, z + 0.3f), "OldWoodDark", f, false);
+            Box("BeamFront", new Vector3(4.5f, 1.6f, 32.0f), new Vector3(7.5f, 1.85f, 32.25f), "OldWoodDark", f, false);
+            Box("BeamBack", new Vector3(4.5f, 1.6f, 34.75f), new Vector3(7.5f, 1.85f, 35.0f), "OldWoodDark", f, false);
+            Box("BeamSide", new Vector3(4.5f, 1.6f, 32.0f), new Vector3(4.75f, 1.85f, 35.0f), "OldWoodDark", f, false);
+            Stick("Brace1", new Vector3(4.65f, 0f, 32.1f), new Vector3(4.65f, 3.7f, 34.9f), 0.08f, "OldWoodDark", f);
+            Stick("Brace2", new Vector3(7.35f, 0f, 34.9f), new Vector3(7.35f, 3.7f, 32.1f), 0.08f, "OldWoodDark", f);
+            Stairs("Stairs", 7.5f, 11.5f, 32.5f, 34.5f, 0f, 4f, StairDir.TowardMinusX, "OldWood", f, 8);
+
+            // the bridge: two leaves hinged at tier 2 (z 24) and at F (z 32), raised = broken
+            var bridgeGo = new GameObject("DrawBridge");
             bridgeGo.transform.SetParent(pz, false);
-            bridgeGo.transform.position = new Vector3(9, 6, 5);
-            Box("Plank", new Vector3(8.1f, 5.85f, 3.2f), new Vector3(9.9f, 6.12f, 6.8f), "Wood", bridgeGo.transform);
-            Box("EdgeL", new Vector3(8.1f, 6.12f, 3.2f), new Vector3(8.25f, 6.2f, 6.8f), "WoodDark", bridgeGo.transform, false);
-            Box("EdgeR", new Vector3(9.75f, 6.12f, 3.2f), new Vector3(9.9f, 6.2f, 6.8f), "WoodDark", bridgeGo.transform, false);
-            // post moves with the plank; it reaches 1 m into the trench floor so it still stands on it when raised
-            Shape(PrimitiveType.Cylinder, "Post", new Vector3(9, 3.425f, 5), new Vector3(0.6f, 2.425f, 0.6f), "Stone", bridgeGo.transform);
-            var bridge = bridgeGo.AddComponent<RotatingBridge>();
-            bridge.id = "bridge";
-            bridge.baseYaw = 0f;
-            bridge.restPosition = bridgeGo.transform.position;
-            bridge.initialState = 1;
-            bridge.solvedState = 0;
-            bridge.SetStateInstant(bridge.initialState);
+            var leafA = Point("LeafA_Hinge", new Vector3(6f, 4f, 24f), bridgeGo.transform);
+            var leafB = Point("LeafB_Hinge", new Vector3(6f, 4f, 32f), bridgeGo.transform);
+            BridgeLeaf(leafA, 24f, 28f);
+            BridgeLeaf(leafB, 28f, 32f, true);
+            var db = bridgeGo.AddComponent<DrawBridge>();
+            db.id = "drawbridge";
+            db.leafA = leafA;
+            db.leafB = leafB;
+            db.initialState = 0;
+            db.solvedState = 1;
+            db.SetStateInstant(db.initialState);
 
-            var crankGo = Trigger("BridgeWinch", new Vector3(7.0f, 6, 6.6f), new Vector3(1.0f, 1.4f, 1.0f), pz);
-            Shape(PrimitiveType.Cylinder, "Post", new Vector3(7.0f, 6.4f, 6.6f), new Vector3(0.22f, 0.4f, 0.22f), "Wood", crankGo.transform);
-            var handle = Point("Handle", new Vector3(7.0f, 6.9f, 6.6f), crankGo.transform);
-            Shape(PrimitiveType.Cylinder, "Hub", handle.position, new Vector3(0.4f, 0.06f, 0.4f), "WoodDark", handle);
-            Box("SpokeX", new Vector3(6.45f, 6.86f, 6.56f), new Vector3(7.55f, 6.94f, 6.64f), "WoodDark", handle, false);
-            Box("SpokeZ", new Vector3(6.96f, 6.86f, 6.05f), new Vector3(7.04f, 6.94f, 7.15f), "WoodDark", handle, false);
-            var crank = crankGo.AddComponent<BridgeCrank>();
-            crank.prompt = "转动绞盘，旋转木桥";
-            crank.range = 0.7f;
-            crank.interactionPoint = Point("InteractionPoint", new Vector3(7.0f, 6, 7.45f), crankGo.transform);
-            crank.bridge = bridge;
-            crank.handle = handle;
+            // E: the valve wheel on the tier-2 wall, turned from tier 1
+            var valveGo = Trigger("Valve_E", new Vector3(9.2f, 2f, 24.5f), new Vector3(2.0f, 2.6f, 1.2f), pz);
+            Shape(PrimitiveType.Cylinder, "Pipe", new Vector3(9.2f, 3.2f, 24.1f), new Vector3(0.2f, 0.12f, 0.2f), "WoodDark", valveGo.transform, false, new Vector3(90, 0, 0));
+            var wheel = Point("Wheel", new Vector3(9.2f, 3.2f, 24.25f), valveGo.transform);
+            LShape(PrimitiveType.Cylinder, "Rim", Vector3.zero, new Vector3(1.0f, 0.05f, 1.0f), new Vector3(90, 0, 0), "Valve", wheel);
+            LShape(PrimitiveType.Cylinder, "Hole", new Vector3(0, 0, 0.01f), new Vector3(0.78f, 0.05f, 0.78f), new Vector3(90, 0, 0), "WoodDark", wheel);
+            LShape(PrimitiveType.Cube, "SpokeA", new Vector3(0, 0, 0.04f), new Vector3(0.9f, 0.1f, 0.08f), Vector3.zero, "Valve", wheel);
+            LShape(PrimitiveType.Cube, "SpokeB", new Vector3(0, 0, 0.04f), new Vector3(0.1f, 0.9f, 0.08f), Vector3.zero, "Valve", wheel);
+            LShape(PrimitiveType.Cylinder, "Hub", new Vector3(0, 0, 0.06f), new Vector3(0.24f, 0.06f, 0.24f), new Vector3(90, 0, 0), "Valve", wheel);
+            LShape(PrimitiveType.Cylinder, "Grip", new Vector3(0.38f, 0.38f, 0.16f), new Vector3(0.08f, 0.1f, 0.08f), new Vector3(90, 0, 0), "WoodDark", wheel);
+            var valve = valveGo.AddComponent<BridgeValve>();
+            valve.prompt = "转动阀门，放下吊桥";
+            valve.range = 0.7f;
+            valve.interactionPoint = Point("InteractionPoint", ValvePoint, valveGo.transform);
+            valve.bridge = db;
+            valve.wheel = wheel;
+            wheel.localScale = Vector3.one * 1.5f; // interactables read big
         }
 
-        /// <summary>A pressure plate at <paramref name="center"/> that toggles the given steps. Its dots, laid out
-        /// south to north like the steps, show which steps it moves.</summary>
-        static void Plate(string name, Vector3 center, int[] toggles, RisingPillar[] pillars, Transform parent)
+        /// <summary>One bridge leaf from z0 to z1 (walkable deck top at y 4), built under its hinge.</summary>
+        static void BridgeLeaf(Transform hinge, float z0, float z1, bool broken = false)
         {
-            var go = Trigger(name, center, new Vector3(1.4f, 0.5f, 1.4f), parent);
-            var top = Point("Top", center, go.transform);
-            Box("Slab", center + new Vector3(-0.65f, 0, -0.65f), center + new Vector3(0.65f, 0.05f, 0.65f), "Stone", top, false);
-            var targets = new RisingPillar[toggles.Length];
-            for (int n = 0; n < toggles.Length; n++) targets[n] = pillars[toggles[n]];
-            for (int k = 0; k < pillars.Length; k++)
+            Box("Deck", new Vector3(4.5f, 3.75f, z0), new Vector3(7.5f, 4.0f, z1), "OldWood", hinge);
+            Box("RailL", new Vector3(4.5f, 4.0f, z0), new Vector3(4.62f, 4.6f, z1), "OldWoodDark", hinge, false);
+            if (!broken) Box("RailR", new Vector3(7.38f, 4.0f, z0), new Vector3(7.5f, 4.6f, z1), "OldWoodDark", hinge, false);
+            else
             {
-                float z = center.z + 0.45f - k * 0.3f;
-                bool on = System.Array.IndexOf(toggles, k) >= 0;
-                Box("Dot" + (k + 1), new Vector3(center.x - 0.1f, 0.05f, z - 0.1f), new Vector3(center.x + 0.1f, 0.08f, z + 0.1f), on ? "Marker" : "Pit", top, false);
+                // the right rail has rotted through: a stub and a snapped piece hanging off
+                Box("RailRStub", new Vector3(7.38f, 4.0f, z1 - 1.3f), new Vector3(7.5f, 4.6f, z1), "OldWoodDark", hinge, false);
+                Shape(PrimitiveType.Cube, "RailRSnapped", new Vector3(7.55f, 3.75f, z0 + 1.3f), new Vector3(0.12f, 0.12f, 1.6f), "OldWoodDark", hinge, false, new Vector3(-28f, 6f, 0));
             }
-            var plate = go.AddComponent<PressurePlate>();
-            plate.prompt = "踩下石板";
-            plate.range = 0.35f;
-            plate.interactionPoint = Point("InteractionPoint", center, go.transform);
-            plate.targets = targets;
-            plate.top = top;
+            for (float z = z0 + 0.5f; z < z1 - 0.1f; z += 0.5f)
+                Box("Seam", new Vector3(4.62f, 4.0f, z - 0.02f), new Vector3(7.38f, 4.01f, z + 0.02f), "OldWoodDark", hinge, false);
         }
+
+        /// <summary>A boulder (visual only) with a flat top at <paramref name="top"/>, standing on tier 3 (y 6).</summary>
+        static void RockBox(Transform parent, string name, float x, float z, float sx, float sz, float top, float yaw)
+        {
+            const float bottom = 6f;
+            var m = Art(a => a.steppingStone);
+            if (m) Visual(m, name, parent, new Vector3(x, bottom, z), yaw, new Vector3(sx, top - bottom, sz));
+            else Box(name, new Vector3(x - sx * 0.5f, bottom, z - sz * 0.5f), new Vector3(x + sx * 0.5f, top, z + sz * 0.5f), "Rubble", parent, false);
+        }
+
+        /// <summary>What is left of an old pier on the rocky ledge A: a few loose planks, rotten posts, a sunken ladder.</summary>
+        /// <summary>A gentle sandy slope from the dock's camera-side edge down into the sea.</summary>
+        static void ShoreRamp(Transform parent)
+        {
+            var g = Group("ShoreRamp", parent);
+            const float z0 = 37.6f, zEnd = 42.6f, drop = 1.25f;
+            float slope = drop / (zEnd - z0);
+            float ang = Mathf.Atan(slope) * Mathf.Rad2Deg;
+            Vector3 n = Quaternion.Euler(ang, 0, 0) * Vector3.up;
+            // what you see: the whole slope, its lower end under the water
+            {
+                float len = new Vector2(zEnd - z0, drop).magnitude, th = 0.6f;
+                Vector3 mid = new Vector3(10f, -drop * 0.5f, (z0 + zEnd) * 0.5f);
+                Shape(PrimitiveType.Cube, "Slope", mid - n * th * 0.5f, new Vector3(3.4f, th, len), "Sand", g, false, new Vector3(ang, 0, 0));
+                Shape(PrimitiveType.Cube, "SlopeEdgeL", mid - n * th * 0.5f + new Vector3(-1.75f, -0.05f, 0), new Vector3(0.5f, th, len * 0.96f), "SandDark", g, false, new Vector3(ang, 0, 0));
+                Shape(PrimitiveType.Cube, "SlopeEdgeR", mid - n * th * 0.5f + new Vector3(1.75f, -0.05f, 0), new Vector3(0.5f, th, len * 0.96f), "SandDark", g, false, new Vector3(ang, 0, 0));
+            }
+            // what the NavMesh walks on: only down to the water line
+            {
+                const float zw = 40.2f;
+                float len = (zw - z0) / Mathf.Cos(ang * Mathf.Deg2Rad), th = 0.4f;
+                Vector3 mid = new Vector3(10f, -slope * (zw - z0) * 0.5f, (z0 + zw) * 0.5f);
+                var col = new GameObject("WalkSlope");
+                col.transform.SetParent(g, false);
+                col.transform.position = mid - n * th * 0.5f;
+                col.transform.rotation = Quaternion.Euler(ang, 0, 0);
+                col.AddComponent<BoxCollider>().size = new Vector3(3.2f, th, len);
+            }
+            // a few pebbles at its sides
+            foreach (var (pos, sc) in new[] { (new Vector3(8.1f, -0.35f, 39.0f), 0.55f), (new Vector3(11.9f, -0.5f, 39.8f), 0.7f),
+                                              (new Vector3(12.1f, -0.15f, 38.4f), 0.4f), (new Vector3(7.9f, -0.75f, 41.0f), 0.6f) })
+                Shape(PrimitiveType.Sphere, "Pebble", pos, new Vector3(sc, sc * 0.6f, sc * 0.85f), "Rock", g, false, new Vector3(0, sc * 90f, 8));
+        }
+
+        static void AbandonedPier(Transform parent)
+        {
+            var g = Group("OldPier", parent);
+            // broken boardwalk from the stepping stones towards the stairs: planks missing, shifted, tilted
+            var planks = new (float x, float z, float yaw, float tilt, float len)[]
+            {
+                (14.2f, 33.0f, 38f, 2f, 1.5f), (13.6f, 33.5f, 31f, -3f, 1.6f), (12.4f, 34.6f, 45f, 6f, 1.3f),
+                (11.8f, 35.3f, 36f, -2f, 1.6f), (10.4f, 36.3f, 52f, 9f, 1.1f), (2.2f, 36.4f, 80f, -4f, 1.4f),
+                (3.4f, 35.9f, 96f, 3f, 1.0f),
+            };
+            for (int k = 0; k < planks.Length; k++)
+            {
+                var pl = planks[k];
+                Shape(PrimitiveType.Cube, "Plank" + k, new Vector3(pl.x, 0.05f, pl.z), new Vector3(pl.len, 0.08f, 0.32f),
+                    (k & 1) == 0 ? "OldWood" : "OldWoodLight", g, false, new Vector3(0, pl.yaw, pl.tilt));
+            }
+            // rotten posts standing in the water around the ledge
+            foreach (var (x, z, top, lean) in new[] { (0.6f, 39.0f, 0.7f, 6f), (6.6f, 38.8f, 0.35f, -9f), (16.7f, 32.9f, 0.9f, 4f),
+                                                      (16.9f, 37.9f, 0.2f, -5f), (-0.4f, 34.6f, 0.5f, 10f) })
+            {
+                var q = Quaternion.Euler(lean, x * 37f, 0);
+                Vector3 bottom = new Vector3(x, -1.6f, z);
+                Stick("Post", bottom, bottom + q * Vector3.up * (top + 1.6f), 0.13f, "OldWoodDark", g);
+            }
+            // a plank adrift and the old ladder, half sunk
+            Shape(PrimitiveType.Cube, "Adrift", new Vector3(3.6f, -0.55f, 39.8f), new Vector3(1.3f, 0.08f, 0.3f), "OldWood", g, false, new Vector3(0, 23f, 4f));
+            Stick("LadderL", new Vector3(1.2f, 0.3f, 38.0f), new Vector3(1.0f, -1.6f, 40.0f), 0.06f, "OldWoodDark", g);
+            Stick("LadderR", new Vector3(2.4f, 0.1f, 38.0f), new Vector3(2.5f, -1.6f, 40.0f), 0.06f, "OldWoodDark", g);
+            for (int k = 0; k < 3; k++)
+            {
+                if (k == 1) continue; // a missing rung
+                float zz = 38.25f + k * 0.55f, yy = 0.05f - k * 0.55f;
+                Shape(PrimitiveType.Cube, "Rung" + k, new Vector3(1.75f, yy, zz), new Vector3(1.3f, 0.07f, 0.07f), "OldWood", g, false, new Vector3(0, 0, k * 4f));
+            }
+        }
+
+        // ------------------------------------------------------------------ landmarks that exist in both eras
+
+        static void BuildLandmarks()
+        {
+            var lm = Group("Landmarks");
+
+            // B: stepping stones from the dock (y 0, z 32) up to tier 1 (y 2, z 28)
+            var ford = Group("Stones_B", lm);
+            FordStone("Stone1", new Vector3(13.0f, -1.5f, 30.67f), new Vector3(15.4f, 0.5f, 32.0f), ford, 0);
+            FordStone("Stone2", new Vector3(13.1f, -1.5f, 29.33f), new Vector3(15.5f, 1.0f, 30.67f), ford, 180);
+            FordStone("Stone3", new Vector3(13.0f, -1.5f, 28.0f), new Vector3(15.4f, 1.5f, 29.33f), ford, 0);
+
+            // H: pile of rocks from tier 3 up to tier 4 on cell (7, 9)
+            var h = Group("RockPile_H", lm);
+            // boulders piled against the tier-4 wall at the east end of the tier-3 path; the path itself stays clear.
+            // The climb is a NavMeshLink with a LinkPath, so the player scrambles up over the boulders, not through them.
+            var link = AddLink("RockLink", RockBottom, RockTop, 1.2f, h);
+            link.AddComponent<LinkPath>().points = new[] { RockBottom, new Vector3(16.4f, 7.0f, 18.7f), new Vector3(15.8f, 8.05f, 18.0f), RockTop };
+            // stepping boulders just under the climbing line
+            RockBox(h, "Step1", 16.64f, 18.98f, 0.85f, 0.7f, 6.42f, 0);
+            RockBox(h, "Step2", 16.40f, 18.70f, 0.85f, 0.7f, 6.93f, 180);
+            RockBox(h, "Step3", 16.16f, 18.42f, 0.85f, 0.7f, 7.33f, 0);
+            RockBox(h, "Step4", 15.94f, 18.17f, 0.85f, 0.6f, 7.72f, 180);
+            // bigger boulders on both sides of the climb
+            RockBox(h, "Side1", 17.15f, 18.15f, 0.9f, 0.6f, 7.3f, 0);
+            RockBox(h, "Side2", 17.55f, 18.85f, 0.7f, 0.7f, 6.6f, 180);
+            RockBox(h, "Side3", 15.90f, 19.55f, 0.9f, 0.7f, 6.55f, 0);
+            RockBox(h, "Side4", 15.35f, 19.00f, 1.0f, 0.8f, 7.05f, 180);
+            RockBox(h, "Side5", 14.60f, 19.25f, 1.1f, 0.9f, 6.7f, 0);
+            RockBox(h, "Side6", 14.85f, 18.45f, 1.0f, 0.8f, 7.55f, 180);
+            RockBox(h, "Side7", 14.20f, 18.50f, 0.8f, 0.8f, 7.0f, 0);
+            var rockGo = Trigger("RockClimbSpot", new Vector3(16.0f, 6f, 18.8f), new Vector3(3.4f, 2.6f, 2.0f), h);
+            var rockClimb = rockGo.AddComponent<ClimbSpot>();
+            rockClimb.prompt = "顺着石堆爬上去";
+            rockClimb.range = 0.9f;
+            rockClimb.top = Point("Top", RockTop, rockGo.transform);
+            rockClimb.bottom = Point("Bottom", RockBottom, rockGo.transform);
+            rockClimb.downText = "顺着石堆爬下去";
+            rockClimb.upText = "顺着石堆爬上去";
+
+            // I: a broken old trunk leaning against the top block, roots spread at its foot: a ramp to scramble up
+            var stump = Group("Stump_I", lm);
+            stump.gameObject.AddComponent<EraObject>().futureHiddenBy = ProgressFlags.TreePlanted;
+            var stumpMesh = Sculpt.Save(Sculpt.Trunk("StumpTrunk",
+                new[] { new Vector3(17.45f, 7.7f, 13.0f), new Vector3(16.8f, 8.7f, 13.02f), new Vector3(15.95f, 9.8f, 12.98f) },
+                new[] { 0.58f, 0.48f, 0.42f }, new Vector3(16.7f, 8.75f, 13f), 41, true, false, true,
+                new List<(float, Vector3, float, float)> { (0.55f, new Vector3(0.1f, 0.6f, -1f), 0.45f, 0.1f), (0.75f, new Vector3(0.3f, 0.4f, 1f), 0.35f, 0.08f) }),
+                "StumpTrunk");
+            MeshObject("Trunk", stumpMesh, stump, new Vector3(16.7f, 8.75f, 13f), "Bark", "WoodInner");
+
+            var nest = Group("Nest", lm);
+            Shape(PrimitiveType.Cylinder, "Bowl", new Vector3(17.1f, 8.14f, 15.1f), new Vector3(1.3f, 0.14f, 1.3f), "DeadWood", nest);
+            for (int k = 0; k < 9; k++)
+            {
+                float a = k * 40f * Mathf.Deg2Rad;
+                Vector3 c = new Vector3(17.1f + Mathf.Cos(a) * 0.62f, 8.32f, 15.1f + Mathf.Sin(a) * 0.62f);
+                Shape(PrimitiveType.Capsule, "Twig" + k, c, new Vector3(0.16f, 0.38f, 0.16f), (k % 2) == 0 ? "DeadWood" : "Trunk", nest, false,
+                    new Vector3(90, k * 40f + 90f, 0));
+            }
+
+            // the clock on top
+            var clock = Group("Clock", lm);
+            var cc = new Vector3(13.6f, 10f, 13.6f);
+            Shape(PrimitiveType.Cylinder, "Pedestal", cc + new Vector3(0, 0.25f, 0), new Vector3(0.9f, 0.25f, 0.9f), "Stone", clock);
+            Shape(PrimitiveType.Cylinder, "Post", cc + new Vector3(0, 0.85f, 0), new Vector3(0.2f, 0.4f, 0.2f), "ClockRim", clock);
+            var face = Point("Face", cc + new Vector3(0, 2.3f, 0), clock);
+            face.rotation = Quaternion.Euler(0, 45, 0); // local +Z faces the camera side (+X+Z)
+            face.localScale = Vector3.one * 1.3f;
+            LShape(PrimitiveType.Cylinder, "Rim", new Vector3(0, 0, -0.05f), new Vector3(2.3f, 0.08f, 2.3f), new Vector3(90, 0, 0), "ClockRim", face);
+            LShape(PrimitiveType.Cylinder, "Dial", new Vector3(0, 0, 0.04f), new Vector3(2.0f, 0.06f, 2.0f), new Vector3(90, 0, 0), "ClockFace", face);
+            for (int k = 0; k < 12; k++)
+            {
+                float a = k * 30f * Mathf.Deg2Rad;
+                bool big = k % 3 == 0;
+                LShape(PrimitiveType.Cube, "Tick" + k, new Vector3(Mathf.Sin(a) * 0.82f, Mathf.Cos(a) * 0.82f, 0.11f),
+                    big ? new Vector3(0.08f, 0.2f, 0.03f) : new Vector3(0.05f, 0.1f, 0.03f), new Vector3(0, 0, -k * 30f), "ClockRim", face);
+            }
+            var hourHand = LPoint("HourHand", new Vector3(0, 0, 0.13f), face);
+            LShape(PrimitiveType.Cube, "Hand", new Vector3(0, 0.27f, 0), new Vector3(0.11f, 0.55f, 0.03f), Vector3.zero, "Eye", hourHand);
+            var minuteHand = LPoint("MinuteHand", new Vector3(0, 0, 0.16f), face);
+            LShape(PrimitiveType.Cube, "Hand", new Vector3(0.35f, 0, 0), new Vector3(0.72f, 0.08f, 0.03f), Vector3.zero, "Eye", minuteHand);
+            LShape(PrimitiveType.Sphere, "Cap", new Vector3(0, 0, 0.18f), Vector3.one * 0.14f, Vector3.zero, "ClockRim", face);
+            // clickable only in level 1, so it never covers the big bird standing beside it in level 2
+            var clockUse = Group("ClockInteraction", clock, EraMask.PastOnly);
+            var clockGo = Trigger("TimeClock", cc, new Vector3(2.2f, 4.0f, 2.2f), clockUse);
+            var tc = clockGo.AddComponent<TimeClock>();
+            tc.prompt = "拨动时钟";
+            tc.range = 0.8f;
+            tc.interactionPoint = Point("InteractionPoint", ClockPoint, clockGo.transform);
+            tc.hourHand = hourHand;
+            tc.minuteHand = minuteHand;
+
+            // the golden spot left of D (reachable only by the grown vine in level 2)
+            var gold = Group("GoldenSpot", lm);
+            var gc = new Vector3(26.6f, 2f, 4f);
+            var glow = Shape(PrimitiveType.Cylinder, "Glow", gc + new Vector3(0, 0.03f, 0), new Vector3(2.4f, 0.02f, 2.4f), "Gold", gold);
+            Shape(PrimitiveType.Sphere, "Orb", gc + new Vector3(0, 1.0f, 0), new Vector3(0.85f, 1.3f, 0.85f), "Gold", gold);
+            var rays = Point("Rays", gc + new Vector3(0, 1.0f, 0), gold);
+            for (int k = 0; k < 10; k++)
+            {
+                float yaw = k * 36f;
+                var rot = Quaternion.Euler(k % 2 == 0 ? -25f : 10f, yaw, 0);
+                Shape(PrimitiveType.Cube, "Ray" + k, rays.position + rot * Vector3.forward * (k % 2 == 0 ? 1.35f : 1.05f),
+                    new Vector3(0.1f, 0.1f, k % 2 == 0 ? 1.1f : 0.7f), "Gold", rays, false, rot.eulerAngles);
+            }
+            var goldGo = Trigger("Golden_Finale", gc, new Vector3(2.6f, 2.4f, 2.6f), gold);
+            var fin = goldGo.AddComponent<WhaleFinale>();
+            fin.prompt = "触碰金色的光";
+            fin.range = 0.9f;
+            fin.interactionPoint = Point("InteractionPoint", GoldenPoint, goldGo.transform);
+            fin.glow = glow.transform;
+            fin.rays = rays;
+            finale = fin; // whale and its paths are filled in by BuildLevel2
+        }
+
+        static WhaleFinale finale;
 
         // ------------------------------------------------------------------ level 1 (past)
 
@@ -289,86 +526,202 @@ namespace Prototype.EditorTools
         {
             var p = Group("Level1_Past", null, EraMask.PastOnly);
 
-            // the two stairs the landslides take away in level 2
-            CellStairs("Stairs_L2_L3", 5, 3, 2, StairDir.TowardMinusX, "Stone", p); // lands south of the trench
-            CellStairs("Stairs_L3_L4", 3, 1, 3, StairDir.TowardMinusX, "Stone", p);
-
-            // narrow wooden bridge over the river (one cube wide)
-            var bridge = Group("Bridge", p);
-            var deck = Box("Deck", new Vector3(14, -0.25f, 21.4f), new Vector3(16, 0.1f, 26.6f), "Wood", bridge);
-            var bridgeArt = Art(a => a.bridge);
-            if (bridgeArt)
-            {
-                HideMesh(deck);
-                Visual(bridgeArt, "BridgeModel", bridge, new Vector3(15, 0.1f, 24), 0, new Vector3(0.5f, 1f, 0.58f));
-            }
-            else
-            {
-                Box("RailL", new Vector3(14, 0.1f, 22), new Vector3(14.15f, 0.7f, 26), "Wood", bridge, false);
-                Box("RailR", new Vector3(15.85f, 0.1f, 22), new Vector3(16, 0.7f, 26), "Wood", bridge, false);
-            }
-
-            // stranded fish in a drying puddle on the narrow east ledge
-            Shape(PrimitiveType.Cylinder, "Puddle", new Vector3(19, 0.01f, 9), new Vector3(1.5f, 0.02f, 1.5f), "Water", p);
-            var fishGo = Trigger("StrandedFish", new Vector3(19, 0, 9), new Vector3(1.6f, 1.2f, 1.6f), p);
+            // A: stranded fish in a puddle on the dock, released over the dock's front edge
+            Shape(PrimitiveType.Cylinder, "Puddle", new Vector3(11.5f, 0.01f, 36.2f), new Vector3(2.2f, 0.02f, 2.2f), "Water", p);
+            var fishGo = Trigger("StrandedFish", new Vector3(11.5f, 0, 36.2f), new Vector3(2.2f, 1.6f, 2.2f), p);
             var fish = fishGo.AddComponent<StrandedFish>();
             fish.prompt = "捡起翻肚皮的小鱼";
-            fish.interactionPoint = Point("InteractionPoint", new Vector3(19, 0, 10.6f), fishGo.transform);
+            fish.interactionPoint = Point("InteractionPoint", FishPoint, fishGo.transform);
             var fishVisual = new GameObject("Visual").transform;
             fishVisual.SetParent(fishGo.transform, false);
-            var smallFishArt = Art(a => a.smallFish);
-            if (smallFishArt) Visual(smallFishArt, "SmallFishModel", fishVisual, Vector3.zero);
-            else SmallFish(fishVisual);
+            // a little whale: same shape and colours as the whale of the ending, so the player links the two
+            var mini = LPoint("MiniWhale", Vector3.zero, fishVisual);
+            WhaleModel(mini, false);
+            mini.localScale = Vector3.one * 0.13f;
             fish.visual = fishVisual;
+            fishVisual.localScale = Vector3.one * 1.7f;
 
-            // river edge where the fish is released, just east of the bridge
-            var rz = Trigger("FishReleaseZone", new Vector3(17, 0, 22.4f), new Vector3(2.6f, 1.6f, 2.6f), p, new Vector3(0, -0.2f, 0));
-            var release = rz.AddComponent<FishReleaseZone>();
-            release.prompt = "把小鱼放回河里";
-            release.range = 1.2f;
-            release.interactionPoint = Point("InteractionPoint", new Vector3(17, 0, 21.0f), rz.transform);
-            release.splashPoint = Point("SplashPoint", new Vector3(17, -0.7f, 24), rz.transform);
-            release.swimDirection = new Vector3(1, 0, 0);
-            release.marker = Shape(PrimitiveType.Cylinder, "Marker", new Vector3(17, 0.03f, 21.2f), new Vector3(1.2f, 0.02f, 1.2f), "Marker", rz.transform);
+            // A: the shore slope: standing on it, the fish is released / the bottle filled from the item bar
+            var shoreGo = new GameObject("ShoreZone");
+            shoreGo.transform.SetParent(p, false);
+            shoreGo.transform.position = new Vector3(10f, -0.3f, 39.3f);
+            var shore = shoreGo.AddComponent<ShoreZone>();
+            shore.size = new Vector3(3.6f, 3f, 2.8f);
+            shore.fishEntry = Point("FishEntry", new Vector3(10f, -0.7f, 42.6f), shoreGo.transform);
+            shore.swimCenter = Point("SwimCenter", new Vector3(10.5f, -0.7f, 45.4f), shoreGo.transform);
+            shore.swimRadius = 2.6f;
+            shore.splashPoint = Point("SplashPoint", new Vector3(10f, -0.58f, 40.7f), shoreGo.transform);
+            shore.ripple = Shape(PrimitiveType.Cylinder, "Ripple", new Vector3(10f, -0.57f, 40.7f), new Vector3(1.2f, 0.01f, 1.2f), "Bubble", shoreGo.transform).transform;
+            float shoreAng = Mathf.Atan(1.25f / 5f) * Mathf.Rad2Deg;
+            shore.marker = Shape(PrimitiveType.Cylinder, "Marker", new Vector3(10f, -0.38f, 39.2f), new Vector3(2.0f, 0.02f, 2.0f), "Marker", shoreGo.transform, false, new Vector3(shoreAng, 0, 0));
 
-            // planting spots: tree on L1 next to the future ravine, vine on L2 at the foot of the L3 cliff (x = 10)
-            PlantSpot("TreeSpot", PlantingSpot.PlantType.Tree, new Vector3(17, 2, 11.2f), new Vector3(17, 2, 12.6f), p);
-            PlantSpot("VineSpot", PlantingSpot.PlantType.Vine, new Vector3(10.9f, 4, 3.0f), new Vector3(12.2f, 4, 3.0f), p);
+            // C: the empty bottle lying on tier 1
+            var bottleGo = Trigger("WaterBottle_C", new Vector3(19.5f, 2f, 26.2f), new Vector3(1.8f, 1.4f, 1.8f), p);
+            var bottle = bottleGo.AddComponent<WaterBottle>();
+            bottle.prompt = "捡起空矿泉水瓶";
+            bottle.range = 0.9f;
+            bottle.interactionPoint = Point("InteractionPoint", BottlePoint, bottleGo.transform);
+            var bv = LPoint("Visual", new Vector3(0, 0.31f, 0), bottleGo.transform);
+            bv.localRotation = Quaternion.Euler(0, 30, 90); // lying on its side until picked up
+            bv.localScale = Vector3.one * 2.0f;
+            // clear plastic: empty it is see-through; filled, the blue water shows inside
+            LShape(PrimitiveType.Cylinder, "Body", Vector3.zero, new Vector3(0.3f, 0.28f, 0.3f), Vector3.zero, "Glass", bv);
+            LShape(PrimitiveType.Sphere, "Shoulder", new Vector3(0, 0.28f, 0), new Vector3(0.3f, 0.16f, 0.3f), Vector3.zero, "Glass", bv);
+            LShape(PrimitiveType.Cylinder, "Neck", new Vector3(0, 0.4f, 0), new Vector3(0.12f, 0.05f, 0.12f), Vector3.zero, "Glass", bv);
+            LShape(PrimitiveType.Cylinder, "Cap", new Vector3(0, 0.47f, 0), new Vector3(0.13f, 0.035f, 0.13f), Vector3.zero, "BottleCap", bv);
+            LShape(PrimitiveType.Cylinder, "Ring", new Vector3(0, 0.08f, 0), new Vector3(0.305f, 0.012f, 0.305f), Vector3.zero, "BottleCap", bv);
+            var water = LShape(PrimitiveType.Cylinder, "Water", new Vector3(0, -0.08f, 0), new Vector3(0.26f, 0.19f, 0.26f), Vector3.zero, "WaterFill", bv);
+            bottle.visual = bv;
+            bottle.water = water;
 
-            // small bird tangled in a net on the bush (bush front face z = 7.7)
-            var birdGo = Trigger("TrappedBird", new Vector3(3, 6, 7.75f), new Vector3(2.0f, 2.0f, 1.4f), p, new Vector3(0, 1, 0));
-            var trapped = birdGo.AddComponent<TrappedBird>();
-            trapped.prompt = "解开缠住小鸟的网";
-            trapped.interactionPoint = Point("InteractionPoint", new Vector3(3, 6, 9.1f), birdGo.transform);
-            var bird = new GameObject("Bird").transform;
-            bird.SetParent(birdGo.transform, false);
-            bird.localPosition = new Vector3(0, 0.9f, 0.15f);
-            var smallBirdArt = Art(a => a.smallBird);
-            if (smallBirdArt) Visual(smallBirdArt, "SmallBirdModel", bird, Vector3.zero, 25); // turned a little towards the camera
-            else SmallBird(bird);
-            trapped.bird = bird;
-            var net = new GameObject("Net").transform;
-            net.SetParent(birdGo.transform, false);
-            net.localPosition = new Vector3(0, 0.9f, 0.4f);
-            var netArt = Art(a => a.net);
-            if (netArt) Visual(netArt, "NetModel", net, Vector3.zero);
+            // G: the withered vine on the tier-3 cliff (+X face, x = 20), with a thought bubble asking for water
+            var g = Group("DryVine_G", p);
+            var dryMesh = Sculpt.Save(Sculpt.Vine("VineDry", new[]
+            {
+                new Sculpt.Panel(new Vector3(20.06f, 6.0f, 13f), Vector3.down, 2.0f, Vector3.forward, 1.8f, Vector3.right),
+                new Sculpt.Panel(new Vector3(20.1f, 4.02f, 13f), Vector3.right, 0.8f, Vector3.forward, 1.4f, Vector3.up),
+            }, 17, true), "VineDry");
+            VineObject("DryVineMesh", dryMesh, g, "Vine", "DeadWood", "DryReed", "DryBlade");
+            var vineGo = Trigger("DryVine", new Vector3(20.6f, 4f, 13f), new Vector3(1.4f, 2.4f, 2.2f), g);
+            var dry = vineGo.AddComponent<DryVine>();
+            dry.prompt = "给干枯的藤蔓浇水";
+            dry.range = 0.9f;
+            dry.interactionPoint = Point("InteractionPoint", VinePoint, vineGo.transform);
+            // thought bubble (faces the camera at runtime); the drop sits on its camera side (local -Z)
+            ThirstBubble(dry, new Vector3(21.3f, 7.4f, 13.6f), new Vector3(20.3f, 5.2f, 13f));
+            var sprout = new GameObject("Sprout").transform;
+            sprout.SetParent(vineGo.transform, false);
+            sprout.position = new Vector3(20.5f, 4f, 13.1f);
+            var sproutArt = Art(a => a.vineSprout);
+            if (sproutArt) Visual(sproutArt, "VineSproutModel", sprout, Vector3.zero);
             else
             {
-                for (int i = -2; i <= 2; i++)
-                {
-                    Shape(PrimitiveType.Cube, "NetV", new Vector3(i * 0.22f, 0, 0), new Vector3(0.03f, 1.0f, 0.03f), "Net", net, false, null, true);
-                    Shape(PrimitiveType.Cube, "NetH", new Vector3(0, i * 0.2f, 0), new Vector3(1.0f, 0.03f, 0.03f), "Net", net, false, null, true);
-                }
+                Shape(PrimitiveType.Cylinder, "Stem", sprout.position + Vector3.up * 0.25f, new Vector3(0.05f, 0.25f, 0.05f), "Vine", sprout);
+                Shape(PrimitiveType.Sphere, "Leaf1", sprout.position + new Vector3(0.12f, 0.45f, 0), new Vector3(0.28f, 0.1f, 0.18f), "LeafLight", sprout);
+                Shape(PrimitiveType.Sphere, "Leaf2", sprout.position + new Vector3(-0.1f, 0.32f, 0.05f), new Vector3(0.24f, 0.1f, 0.16f), "LeafLight", sprout);
             }
-            trapped.net = net.gameObject;
+            dry.sprout = sprout;
+            var burst = new List<Transform>();
+            for (int k = 0; k < 6; k++)
+            {
+                float a = k * 60f;
+                var rot = Quaternion.Euler(-30f, a, 0);
+                var leaf = Shape(PrimitiveType.Sphere, "BurstLeaf" + k, new Vector3(20.2f, 4.9f + (k % 3) * 0.3f, 13f) + rot * Vector3.forward * 0.3f,
+                    new Vector3(0.12f, 0.06f, 0.32f), k % 2 == 0 ? "LeafLight" : "Leaf", vineGo.transform, false, rot.eulerAngles);
+                burst.Add(leaf.transform);
+            }
+            dry.burstLeaves = burst.ToArray();
 
-            // goal: the hut door
-            var hutGoal = new GameObject("Goal_HutDoor");
-            hutGoal.transform.SetParent(p, false);
-            hutGoal.transform.position = new Vector3(4.6f, 8, 2.0f);
-            var g = hutGoal.AddComponent<GoalZone>();
-            g.kind = GoalZone.Kind.Hut;
-            g.radius = 1.0f;
+            // the broken log left of G: climb it from tier 2 to tier 3, then it breaks
+            var logGo = Trigger("BrokenLog", new Vector3(21f, 5f, 10f), new Vector3(3.6f, 3f, 1.4f), p, Vector3.zero);
+            var log = logGo.AddComponent<BreakingLog>();
+            log.prompt = "顺着断木爬上去";
+            log.range = 0.8f;
+            log.bottom = Point("Bottom", LogBottom, logGo.transform);
+            log.top = Point("Top", LogTop, logGo.transform);
+            log.via = Point("Via", new Vector3(20.0f, 6.15f, 10f), logGo.transform);
+            log.interactionPoint = log.bottom;
+            var logVisual = new GameObject("Visual").transform;
+            logVisual.SetParent(logGo.transform, false);
+            // a broken trunk in two pieces (they fall apart separately), bark, branch stubs and splintered ends
+            var lowerPivot = new Vector3(21.8f, 4.5f, 10.0f);
+            var upperPivot = new Vector3(20.4f, 5.65f, 9.98f);
+            var lowerMesh = Sculpt.Save(Sculpt.Trunk("LogLower",
+                new[] { new Vector3(22.6f, 3.85f, 10.05f), new Vector3(21.85f, 4.45f, 10.0f), new Vector3(21.12f, 5.0f, 9.97f) },
+                new[] { 0.42f, 0.4f, 0.37f }, lowerPivot, 52, false, true, true,
+                new List<(float, Vector3, float, float)> { (0.45f, new Vector3(0.2f, 0.7f, -1f), 0.4f, 0.09f) }), "LogLower");
+            var upperMesh = Sculpt.Save(Sculpt.Trunk("LogUpper",
+                new[] { new Vector3(21.08f, 5.03f, 9.97f), new Vector3(20.4f, 5.62f, 9.99f), new Vector3(19.65f, 6.25f, 10.0f) },
+                new[] { 0.37f, 0.34f, 0.3f }, upperPivot, 53, false, true, true,
+                new List<(float, Vector3, float, float)> { (0.35f, new Vector3(0.3f, 0.6f, 1f), 0.5f, 0.09f), (0.7f, new Vector3(-0.2f, 1f, -0.4f), 0.35f, 0.07f) }), "LogUpper");
+            var lower = MeshObject("Lower", lowerMesh, logVisual, lowerPivot, "Bark", "WoodInner");
+            var upper = MeshObject("Upper", upperMesh, logVisual, upperPivot, "Bark", "WoodInner");
+            log.visual = logVisual;
+            log.pieces = new[] { lower.transform, upper.transform };
+
+            // I: the stump is climbable in level 1 (NavMeshLink); years later it has sprouted and is not
+            // I: the old trunk is thirsty too: half a bottle makes it sprout (sets TreePlanted -> a big tree in level 2)
+            var thirsty = Trigger("ThirstyStump", new Vector3(18.6f, 11.8f, 14.4f), new Vector3(1.9f, 1.8f, 1.9f), p, Vector3.zero);
+            var stumpPlant = thirsty.AddComponent<DryVine>();
+            stumpPlant.grants = ProgressFlags.TreePlanted;
+            stumpPlant.prompt = "给树桩浇水";
+            stumpPlant.range = 1.0f;
+            stumpPlant.waterReach = 2.6f;
+            stumpPlant.interactionPoint = Point("InteractionPoint", StumpBottom, thirsty.transform);
+            ThirstBubble(stumpPlant, new Vector3(18.6f, 11.8f, 14.4f), new Vector3(16.9f, 9.2f, 13.0f));
+            var stumpSprout = Point("Sprout", new Vector3(16.3f, 9.95f, 13.0f), thirsty.transform);
+            var stumpLeaves = new List<Transform>();
+            foreach (var (from, to) in new[] {
+                         (new Vector3(16.2f, 10.0f, 12.9f), new Vector3(16.1f, 10.75f, 12.7f)),
+                         (new Vector3(16.35f, 9.95f, 13.15f), new Vector3(16.6f, 10.55f, 13.45f)),
+                         (new Vector3(17.05f, 9.25f, 12.75f), new Vector3(17.2f, 9.75f, 12.45f)) })
+            {
+                Stick("Shoot", from, to, 0.045f, "Leaf", stumpSprout);
+                stumpLeaves.Add(Shape(PrimitiveType.Sphere, "Leaf", to + new Vector3(0.12f, 0, 0), new Vector3(0.34f, 0.09f, 0.2f), "LeafLight", thirsty.transform, false, new Vector3(0, 30, 15)).transform);
+                stumpLeaves.Add(Shape(PrimitiveType.Sphere, "Leaf", to + new Vector3(-0.12f, -0.05f, 0), new Vector3(0.3f, 0.09f, 0.18f), "LeafLight", thirsty.transform, false, new Vector3(0, -40, -15)).transform);
+            }
+            stumpPlant.sprout = stumpSprout;
+            stumpPlant.burstLeaves = stumpLeaves.ToArray();
+
+            var stumpLink = Group("StumpClimb", p);
+            var stumpLinkGo = AddLink("StumpLink", StumpBottom, StumpTop, 1.0f, stumpLink);
+            stumpLinkGo.AddComponent<LinkPath>().points = new[]
+            {
+                StumpBottom, new Vector3(17.65f, 8.4f, 13.25f), new Vector3(17.1f, 9.05f, 13.0f),
+                new Vector3(16.55f, 9.72f, 13.0f), new Vector3(16.15f, 10.05f, 13.0f), StumpTop,
+            };
+            var climbGo = Trigger("StumpClimbSpot", new Vector3(16.8f, 8f, 13f), new Vector3(2.0f, 2.8f, 1.6f), stumpLink);
+            var climb = climbGo.AddComponent<ClimbSpot>();
+            climb.prompt = "顺着断树干爬上去";
+            climb.range = 0.9f;
+            climb.top = Point("Top", StumpTop, climbGo.transform);
+            climb.bottom = Point("Bottom", StumpBottom, climbGo.transform);
+            climb.downText = "顺着断树干爬下去";
+            climb.upText = "顺着断树干爬上去";
+
+            // an egg about to hatch in the nest: cracked, a little beak poking out, rocking now and then
+            var eggGo = Trigger("HatchingEgg", new Vector3(17.1f, 8.3f, 15.1f), new Vector3(1.0f, 1.0f, 1.0f), p);
+            var hatch = eggGo.AddComponent<HatchEgg>();
+            hatch.prompt = "捡起快要破壳的鸟蛋";
+            hatch.range = 1.0f;
+            hatch.interactionPoint = Point("InteractionPoint", NestSide, eggGo.transform);
+            var egg = new GameObject("Visual").transform;
+            egg.SetParent(eggGo.transform, false);
+            egg.position = new Vector3(17.1f, 8.3f, 15.1f);
+            hatch.visual = egg;
+            egg.rotation = Quaternion.Euler(0, 45, 0); // local +Z faces the camera
+            var eggBody = LPoint("Body", Vector3.zero, egg);
+            eggBody.gameObject.AddComponent<EggWobble>();
+            const float ex = 0.24f, ey = 0.31f, ez = 0.24f; // half sizes
+            LShape(PrimitiveType.Sphere, "Shell", new Vector3(0, ey, 0), new Vector3(ex * 2, ey * 2, ez * 2), Vector3.zero, "Egg", eggBody);
+            var er = new System.Random(5);
+            for (int k = 0; k < 14; k++)
+            {
+                float u = (float)er.NextDouble() * Mathf.PI * 2f, v = Mathf.Lerp(-0.7f, 0.8f, (float)er.NextDouble());
+                Vector3 sp = new Vector3(Mathf.Cos(u) * Mathf.Cos(v) * ex, ey + Mathf.Sin(v) * ey, Mathf.Sin(u) * Mathf.Cos(v) * ez);
+                LShape(PrimitiveType.Sphere, "Speck" + k, sp * 1.01f + new Vector3(0, ey * -0.01f, 0), Vector3.one * (0.035f + (float)er.NextDouble() * 0.03f), Vector3.zero, "EggSpeck", eggBody);
+            }
+            // zigzag crack around the upper front of the shell
+            var crack = new[] { new Vector2(-0.19f, 0.36f), new Vector2(-0.12f, 0.44f), new Vector2(-0.06f, 0.37f), new Vector2(0.0f, 0.46f),
+                                new Vector2(0.06f, 0.38f), new Vector2(0.12f, 0.45f), new Vector2(0.19f, 0.37f) };
+            Vector3 OnShell(Vector2 q)
+            {
+                float nx = q.x / ex, ny = (q.y - ey) / ey;
+                float nz = Mathf.Sqrt(Mathf.Max(0f, 1f - nx * nx - ny * ny));
+                return new Vector3(q.x, q.y, nz * ez * 1.02f);
+            }
+            for (int k = 0; k < crack.Length - 1; k++)
+            {
+                Vector3 a0 = OnShell(crack[k]), a1 = OnShell(crack[k + 1]);
+                Vector3 mid = (a0 + a1) * 0.5f, dir = a1 - a0;
+                LShape(PrimitiveType.Cube, "Crack" + k, mid, new Vector3(dir.magnitude + 0.02f, 0.016f, 0.012f),
+                    new Vector3(0, 0, Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg), "Crack", eggBody);
+            }
+            // a chip broken out of the shell and the tip of a beak peeking through
+            Vector3 hole = OnShell(new Vector2(0.03f, 0.5f));
+            LShape(PrimitiveType.Sphere, "Hole", hole, new Vector3(0.11f, 0.08f, 0.03f), Vector3.zero, "Crack", eggBody);
+            LShape(PrimitiveType.Cube, "Beak", hole + new Vector3(0, 0, 0.02f), new Vector3(0.05f, 0.05f, 0.07f), new Vector3(0, 0, 45), "Beak", eggBody);
+            LShape(PrimitiveType.Cube, "Shard", hole + new Vector3(0.12f, -0.02f, 0.02f), new Vector3(0.07f, 0.05f, 0.012f), new Vector3(10, 20, 35), "Egg", eggBody);
         }
 
         // ------------------------------------------------------------------ level 2 (future)
@@ -377,141 +730,209 @@ namespace Prototype.EditorTools
         {
             var f = Group("Level2_Future", null, EraMask.FutureOnly);
 
-            // fallback routes: rubble ramps left by the landslides (one cube each), plus a stone ford across the river
-            RubbleStairs("Rubble_L4_L3", 0, 3, 3, f); // hut plateau down to the west end of L3
-            RubbleStairs("Rubble_L3_L2", 4, 5, 2, f); // L3 corner down to L2
-            RubbleStairs("Rubble_L2_L1", 0, 7, 1, f); // far west: L2 down to L1
-            var ford = Group("StoneFord", f);
-            FordStone("Stone1", new Vector3(1.0f, -1.5f, 21.7f), new Vector3(3.6f, -0.1f, 23.3f), ford, 0);
-            FordStone("Stone2", new Vector3(1.3f, -1.5f, 23.1f), new Vector3(3.9f, -0.2f, 24.7f), ford, 180);
-            FordStone("Stone3", new Vector3(1.0f, -1.5f, 24.5f), new Vector3(3.6f, -0.05f, 26.3f), ford, 0);
-
-            // damage: rocks in the chasm and the ravine, where the L2-L3 stairs were, and the washed-away bridge
-            var dmg = Group("Damage", f);
-            Rock(dmg, new Vector3(7, 2.3f, 1.2f), 0.8f);
-            Rock(dmg, new Vector3(7.2f, 2.25f, 4.4f), 0.6f);
-            Rock(dmg, new Vector3(15.2f, -0.75f, 9), 0.7f);
-            Rock(dmg, new Vector3(17, -0.7f, 8.8f), 0.8f);
-            Rock(dmg, new Vector3(10.7f, 4.25f, 6.5f), 0.7f);
-            Rock(dmg, new Vector3(11.3f, 4.2f, 7.5f), 0.5f);
-            Box("BridgeStubL", new Vector3(14.0f, -0.3f, 21.4f), new Vector3(14.4f, 0.35f, 21.8f), "Wood", dmg, false);
-            Box("BridgeStubR", new Vector3(15.6f, -0.3f, 26.2f), new Vector3(16.0f, 0.35f, 26.6f), "Wood", dmg, false);
-
-            // helper: grown bird carries the player over the chasm, from the hut to the L3 strip
+            // the little bird has grown into a phoenix-like big bird standing next to the clock;
+            // it flies the player down one tier
             var birdPath = Group("BigBirdPath", f);
-            var bigBirdGo = Trigger("BigBird", new Vector3(5, 8, 0.8f), new Vector3(2.2f, 2.6f, 2.0f), f, new Vector3(0, 1.2f, 0));
-            SetEra(bigBirdGo, EraMask.FutureOnly, ProgressFlags.BirdRescued);
+            var bigBirdGo = Trigger("BigBird", new Vector3(12.8f, 10f, 15.1f), new Vector3(2.2f, 2.6f, 2.0f), f, new Vector3(0, 1.2f, 0));
+            bigBirdGo.transform.rotation = Quaternion.Euler(0, 45, 0);
             BigBird(bigBirdGo.transform);
+            PhoenixTail(bigBirdGo.transform.Find("Visual"));
             var birdRide = bigBirdGo.AddComponent<RideHelper>();
-            birdRide.prompt = "骑上长大的鸟，飞过缺口";
+            birdRide.prompt = "骑上大鸟，飞到下一层";
             birdRide.range = 1.2f;
-            birdRide.interactionPoint = Point("InteractionPoint", new Vector3(5, 8, 1.9f), bigBirdGo.transform);
+            birdRide.interactionPoint = Point("InteractionPoint", BirdPoint, bigBirdGo.transform);
             birdRide.path = new[]
             {
-                Point("WP1", new Vector3(6.0f, 10.5f, 1.4f), birdPath),
-                Point("WP2", new Vector3(8.0f, 9.6f, 1.4f), birdPath),
-                Point("WP3", new Vector3(9.0f, 6.0f, 1.0f), birdPath),
+                Point("WP1", new Vector3(13.6f, 12.6f, 16.6f), birdPath),
+                Point("WP2", new Vector3(14.8f, 9.7f, 17.1f), birdPath),
             };
-            birdRide.dropPoint = Point("Drop", new Vector3(9.0f, 6, 2.6f), birdPath);
+            birdRide.dropPoint = Point("Drop", BirdDrop, birdPath);
             birdRide.seatOffset = new Vector3(0, 2.3f, -0.2f);
             birdRide.speed = 4f;
-            birdRide.bobAmplitude = 0.06f;
+            birdRide.bobAmplitude = 0.05f;
 
-            // helper: grown fish ferries the player across the river where the bridge was
-            var fishPath = Group("BigFishPath", f);
-            var bigFishGo = Trigger("BigFish", new Vector3(15, -1.0f, 23.4f), new Vector3(2.2f, 1.8f, 3.4f), f, new Vector3(0, 0.5f, 0));
-            SetEra(bigFishGo, EraMask.FutureOnly, ProgressFlags.FishRescued);
-            BigFish(bigFishGo.transform);
-            var fishRide = bigFishGo.AddComponent<RideHelper>();
-            fishRide.prompt = "骑上长大的鱼，渡过河";
-            fishRide.range = 1.2f;
-            fishRide.interactionPoint = Point("InteractionPoint", new Vector3(15, 0, 21.2f), bigFishGo.transform);
-            fishRide.path = new[] { Point("WP1", new Vector3(15, -1.0f, 24.6f), fishPath) };
-            fishRide.dropPoint = Point("Drop", new Vector3(15, 0, 26.9f), fishPath);
-            fishRide.seatOffset = new Vector3(0, 1.5f, 0.2f);
-            fishRide.speed = 3f;
-            fishRide.bobAmplitude = 0.1f;
-
-            // helper: grown vine on the L3 cliff face (x = 10) is a climbable NavMeshLink down to L2
+            // the vine watered at G has grown huge: down the tier-3 cliff, across tier 2, down to the golden ledge on tier 1
             var vine = Group("GrownVine", f);
             SetEra(vine.gameObject, EraMask.FutureOnly, ProgressFlags.VinePlanted);
-            var vineArt = Art(a => a.grownVine);
-            if (vineArt) Visual(vineArt, "GrownVineModel", vine, new Vector3(10, 4, 3), 90); // model face is local +Z -> world +X
-            else
+            // built like the original GrownVine model, but laid over the whole climb: tier-3 lip, tier-3 face,
+            // across tier 2, the tier-2 face, and onto the golden ledge
+            Vector3 acrossL2 = new Vector3(4f, 0, -4.4f).normalized;
+            var vineMesh = Sculpt.Save(Sculpt.Vine("VineGrown", new[]
             {
-                Box("VineSheet", new Vector3(10.0f, 4, 2.0f), new Vector3(10.25f, 6.25f, 4.0f), "Vine", vine, false);
-                Box("VineTop", new Vector3(9.5f, 6, 2.0f), new Vector3(10.25f, 6.08f, 4.0f), "Vine", vine, false);
-                for (int i = 0; i < 7; i++)
-                {
-                    var pos = new Vector3(10.3f, 4.3f + i * 0.27f, 2.1f + (i * 0.31f) % 1.8f);
-                    Shape(PrimitiveType.Sphere, "Leaf", pos, Vector3.one * (0.35f + (i % 3) * 0.08f), "LeafLight", vine);
-                }
-            }
-            var linkGo = new GameObject("VineLink");
-            linkGo.transform.SetParent(vine, false);
-            linkGo.transform.position = new Vector3(10, 5, 3);
-            var link = linkGo.AddComponent<NavMeshLink>();
-            link.startPoint = new Vector3(-0.7f, 1, 0);
-            link.endPoint = new Vector3(1.0f, -1, 0);
-            link.width = 1.0f;
-            link.bidirectional = true;
-            var climbGo = Trigger("VineClimb", new Vector3(10.2f, 5, 3), new Vector3(0.8f, 2.6f, 2.2f), vine, Vector3.zero);
+                new Sculpt.Panel(new Vector3(18.9f, 6.03f, 13f), Vector3.right, 1.15f, Vector3.forward, 2.6f, Vector3.up),
+                new Sculpt.Panel(new Vector3(20.06f, 6.0f, 13f), Vector3.down, 2.0f, Vector3.forward, 2.6f, Vector3.right),
+                new Sculpt.Panel(new Vector3(20.0f, 4.03f, 13f), acrossL2, 5.95f, Vector3.Cross(Vector3.up, acrossL2), 2.4f, Vector3.up),
+                new Sculpt.Panel(new Vector3(24.06f, 4.0f, 8.6f), Vector3.down, 2.0f, Vector3.forward, 2.4f, Vector3.right),
+                new Sculpt.Panel(new Vector3(24.0f, 2.03f, 8.6f), new Vector3(1f, 0, -0.35f), 1.9f, new Vector3(0.35f, 0, 1f), 2.0f, Vector3.up),
+            }, 71, false), "VineGrown");
+            VineObject("GrownVineMesh", vineMesh, vine, "Vine", "VineStem", "LeafLight", "Leaf");
+            AddLink("VineLinkUpper", VineTop, new Vector3(21.3f, 4f, 13f), 1.2f, vine);
+            AddLink("VineLinkLower", new Vector3(22.7f, 4f, 8.6f), new Vector3(25.3f, 2f, 8.6f), 1.0f, vine);
+            var climbGo = Trigger("VineClimb", new Vector3(20.3f, 5f, 13f), new Vector3(1.0f, 2.6f, 2.4f), vine, Vector3.zero);
             var climb = climbGo.AddComponent<ClimbSpot>();
             climb.prompt = "顺着藤蔓爬下去";
             climb.range = 0.9f;
-            climb.top = Point("Top", new Vector3(9.0f, 6, 3), climbGo.transform);
-            climb.bottom = Point("Bottom", new Vector3(11.2f, 4, 3), climbGo.transform);
+            climb.top = Point("Top", VineTop, climbGo.transform);
+            climb.bottom = Point("Bottom", new Vector3(25.3f, 2f, 8.6f), climbGo.transform);
+            climb.downText = "顺着藤蔓爬到金色的光那里";
+            climb.upText = "顺着藤蔓爬上去";
 
-            // helper: the grown tree fell north across the L1 ravine (plain walkable collider)
-            var tree = Group("FallenTree", f);
-            SetEra(tree.gameObject, EraMask.FutureOnly, ProgressFlags.TreePlanted);
-            var trunk = Box("Trunk", new Vector3(15.8f, 1.95f, 7.15f), new Vector3(18.2f, 2.35f, 10.85f), "Trunk", tree);
-            var treeArt = Art(a => a.fallenTree);
-            if (treeArt)
+            // the whale out at sea; the golden spot calls it in
+            var whale = new GameObject("Whale").transform;
+            whale.SetParent(f, false);
+            whale.position = new Vector3(42f, -0.9f, -6f);
+            whale.rotation = Quaternion.LookRotation(new Vector3(-1f, 0, 0.35f));
+            WhaleModel(whale);
+            var whalePath = Group("WhalePath", f);
+            finale.whale = whale;
+            finale.approachPath = new[]
             {
-                HideMesh(trunk); // the walkable collider stays; the model's log top sits flush with it
-                Visual(treeArt, "FallenTreeModel", tree, new Vector3(17, 2.35f, 9.0f));
-            }
-            else
+                Point("In1", new Vector3(36f, -0.9f, 0f), whalePath),
+                Point("In2", new Vector3(30.4f, -0.9f, 4.6f), whalePath),
+            };
+            finale.exitPath = new[]
             {
-                Shape(PrimitiveType.Sphere, "Canopy1", new Vector3(17.4f, 2.9f, 5.8f), new Vector3(2.4f, 1.6f, 2.4f), "Leaf", tree);
-                Shape(PrimitiveType.Sphere, "Canopy2", new Vector3(17.8f, 2.6f, 4.4f), new Vector3(1.8f, 1.3f, 1.8f), "LeafLight", tree);
-                Shape(PrimitiveType.Cylinder, "Stump", new Vector3(17, 2.25f, 11.6f), new Vector3(0.6f, 0.25f, 0.6f), "Trunk", tree);
-            }
-
-            // goal: back in the village
-            var villageGoal = new GameObject("Goal_Village");
-            villageGoal.transform.SetParent(f, false);
-            villageGoal.transform.position = new Vector3(18, 0, 29);
-            var g = villageGoal.AddComponent<GoalZone>();
-            g.kind = GoalZone.Kind.Village;
-            g.radius = 1.5f;
-
-            // overgrowth (visual only, kept off the walking routes)
-            Shrub(f, new Vector3(19, 0, 2.5f), 1.0f);
-            Shrub(f, new Vector3(19, 0, 16.5f), 1.0f);
-            Shrub(f, new Vector3(1, 0, 19.2f), 1.1f);
-            Shrub(f, new Vector3(13, 2, 15.2f), 0.9f);
-            Shrub(f, new Vector3(1.2f, 4, 11), 1.0f);
+                Point("Out1", new Vector3(36f, -0.9f, -3f), whalePath),
+                Point("Out2", new Vector3(54f, -0.9f, -24f), whalePath),
+            };
+            finale.seatOffset = new Vector3(0, 2.25f, 0.3f);
         }
 
-        // ------------------------------------------------------------------ decoration (both eras)
+        // ------------------------------------------------------------------ decoration
 
-        static void BuildDecor()
+        static void BuildDecorPast()
         {
-            var d = Group("Decor");
-            Tree(d, new Vector3(5, 0, 19), 0.9f);
-            Tree(d, new Vector3(11, 2, 15), 0.85f);
-            Tree(d, new Vector3(15, 2, 1), 0.85f);
-            Tree(d, new Vector3(3, 4, 11), 0.8f);
-            Tree(d, new Vector3(1.2f, 0, 30.8f), 1.0f);
-            Tree(d, new Vector3(13, 0, 31), 0.9f);
+            // the past is sparse: only a few tiny dry tufts on the terrain
+            var d = Group("Decor_Past", null, EraMask.PastOnly);
+            var grass = Sculpt.Save(Sculpt.Grass("GrassPast", GrassPoints(false, 11), 11, 0.15f, 0.3f), "GrassPast");
+            GrassObject("DryTufts", grass, d, "DryBlade", "DryBladeLight");
+        }
 
-            // village: signpost and two cottages
-            Shape(PrimitiveType.Cylinder, "SignPost", new Vector3(19.2f, 0.8f, 30.5f), new Vector3(0.15f, 0.8f, 0.15f), "Wood", d, true);
-            Box("SignBoard", new Vector3(18.6f, 1.3f, 30.4f), new Vector3(19.8f, 1.8f, 30.6f), "Wood", d, false);
-            Cottage(d, new Vector3(4.5f, 0, 30.4f));
-            Cottage(d, new Vector3(9, 0, 30.4f));
+        static void BuildDecorFuture()
+        {
+            // years later: green ground (texture swap) and lots of tiny grass tufts; no trees
+            var d = Group("Decor_Future", null, EraMask.FutureOnly);
+            var grass = Sculpt.Save(Sculpt.Grass("GrassFuture", GrassPoints(true, 23), 23, 0.18f, 0.4f), "GrassFuture");
+            GrassObject("GrassTufts", grass, d, "GrassBlade", "GrassBladeLight");
+
+            // H: moss on the rock pile; B: moss on the stepping stones
+            Moss(d, new Vector3(15.35f, 7.07f, 19.0f), 0.8f);
+            Moss(d, new Vector3(14.85f, 7.57f, 18.45f), 0.75f);
+            Moss(d, new Vector3(14.6f, 6.72f, 19.25f), 0.85f);
+            Moss(d, new Vector3(17.15f, 7.32f, 18.15f), 0.6f);
+            Moss(d, new Vector3(13.6f, 1.55f, 28.6f), 0.6f);
+            Moss(d, new Vector3(15.1f, 0.55f, 31.6f), 0.55f);
+
+            // I: watered in level 1, the old stump has grown into a big tree
+            BigTree(Group("BigTree", d, EraMask.FutureOnly, ProgressFlags.TreePlanted));
+            Moss(d, new Vector3(17.1f, 8.32f, 15.1f), 0.75f);
+        }
+
+        /// <summary>
+        /// Tuft positions, clumped rather than even: clusters gather along the shore, at cliff feet and (years later)
+        /// around the vine; open ground gets only the odd clump. Points stay off crumbled edges.
+        /// </summary>
+        static List<Vector3> GrassPoints(bool future, int seed)
+        {
+            var r = new System.Random(seed);
+            var pts = new List<Vector3>();
+            var vine = new[] { new Vector2(19f, 13f), new Vector2(20f, 13f), new Vector2(24f, 8.6f), new Vector2(25.6f, 8f) };
+            for (int i = 0; i < N; i++)
+            for (int j = 0; j < NZ; j++)
+            {
+                if (!Exists(i, j)) continue;
+                int L = Tier(i, j);
+                bool shore = false, cliffFoot = false;
+                foreach (var (di, dj) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+                {
+                    if (!Exists(i + di, j + dj)) shore = true;
+                    else if (Tier(i + di, j + dj) > L) cliffFoot = true;
+                }
+                var c = new Vector2((i + 0.5f) * C, (j + 0.5f) * C);
+                float dv = DistToPolyline(c, vine);
+                float w = future ? 0.2f : 0.04f;
+                if (shore) w += future ? 1.3f : 0.4f;
+                if (cliffFoot) w += future ? 0.6f : 0.22f;
+                if (future && dv < 3.5f) w += 0.6f + 2.2f * (1f - dv / 3.5f);
+                int clusters = (int)(w + r.NextDouble());
+                for (int k = 0; k < clusters; k++)
+                {
+                    float cx = i * C + 0.4f + (float)r.NextDouble() * 1.2f, cz = j * C + 0.4f + (float)r.NextDouble() * 1.2f;
+                    int tufts = future ? r.Next(3, 9) : r.Next(1, 4);
+                    float spread = 0.12f + (float)r.NextDouble() * 0.45f;
+                    for (int t = 0; t < tufts; t++)
+                    {
+                        float a = (float)r.NextDouble() * Mathf.PI * 2f, rad = spread * Mathf.Sqrt((float)r.NextDouble());
+                        float px = Mathf.Clamp(cx + Mathf.Cos(a) * rad, i * C + 0.32f, i * C + C - 0.32f);
+                        float pz = Mathf.Clamp(cz + Mathf.Sin(a) * rad, j * C + 0.32f, j * C + C - 0.32f);
+                        pts.Add(new Vector3(px, L * C, pz));
+                    }
+                }
+            }
+            return pts;
+        }
+
+        static float DistToPolyline(Vector2 p, Vector2[] line)
+        {
+            float best = float.MaxValue;
+            for (int k = 0; k < line.Length - 1; k++)
+            {
+                Vector2 a = line[k], b = line[k + 1], ab = b - a;
+                float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / Mathf.Max(1e-6f, ab.sqrMagnitude));
+                best = Mathf.Min(best, Vector2.Distance(p, a + ab * t));
+            }
+            return best;
+        }
+
+        static void GrassObject(string name, Mesh mesh, Transform parent, string dark, string light)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterials = new[] { mats[dark], mats[light] };
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+        }
+
+        /// <summary>The "I'm thirsty" thought bubble with a water drop (faces the camera at runtime; its tail points at aim).</summary>
+        static void ThirstBubble(DryVine plant, Vector3 pos, Vector3 aim)
+        {
+            var bubble = Point("Bubble", pos, plant.transform);
+            LShape(PrimitiveType.Sphere, "Cloud", Vector3.zero, new Vector3(1.2f, 1.1f, 0.2f), Vector3.zero, "Bubble", bubble);
+            var tail = LPoint("Tail", Vector3.zero, bubble);
+            LShape(PrimitiveType.Sphere, "Puff1", new Vector3(0, -0.74f, 0), Vector3.one * 0.26f, Vector3.zero, "Bubble", tail);
+            LShape(PrimitiveType.Sphere, "Puff2", new Vector3(0, -1.04f, 0), Vector3.one * 0.15f, Vector3.zero, "Bubble", tail);
+            LShape(PrimitiveType.Sphere, "Puff3", new Vector3(0, -1.24f, 0), Vector3.one * 0.08f, Vector3.zero, "Bubble", tail);
+            var dropMesh = Sculpt.Save(Sculpt.Drop("WaterDropMesh"), "WaterDropMesh");
+            var drop = MeshObject("Drop", dropMesh, bubble, bubble.position, "WaterDrop");
+            drop.transform.localPosition = new Vector3(0, -0.12f, -0.14f);
+            drop.transform.localScale = new Vector3(0.42f, 0.42f, 0.2f);
+            LShape(PrimitiveType.Sphere, "Shine", new Vector3(-0.08f, -0.1f, -0.25f), new Vector3(0.07f, 0.11f, 0.03f), Vector3.zero, "Bubble", bubble);
+            plant.bubble = bubble;
+            plant.tail = tail;
+            plant.aimAt = Point("AimAt", aim, plant.transform);
+            bubble.localScale = Vector3.one * 1.5f;
+        }
+
+        /// <summary>A generated mesh placed at <paramref name="pivot"/> (its vertices are relative to it).</summary>
+        static GameObject MeshObject(string name, Mesh mesh, Transform parent, Vector3 pivot, params string[] materials)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.transform.position = pivot;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var ms = new Material[materials.Length];
+            for (int i = 0; i < ms.Length; i++) ms[i] = mats[materials[i]];
+            go.AddComponent<MeshRenderer>().sharedMaterials = ms;
+            return go;
+        }
+
+        static void VineObject(string name, Mesh mesh, Transform parent, string sheet, string stem, string leafLight, string leaf)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterials = new[] { mats[sheet], mats[stem], mats[leafLight], mats[leaf] };
         }
 
         // ------------------------------------------------------------------ runtime objects
@@ -520,10 +941,10 @@ namespace Prototype.EditorTools
         {
             var rt = new GameObject(RuntimeName).transform;
 
-            var pastSpawn = Point("Spawn_Past_Village", new Vector3(18, 0, 29), rt);
-            pastSpawn.rotation = Quaternion.Euler(0, 225, 0);
-            var futureSpawn = Point("Spawn_Future_Hut", new Vector3(4.8f, 8, 2.0f), rt);
-            futureSpawn.rotation = Quaternion.Euler(0, 90, 0);
+            var pastSpawn = Point("Spawn_Past_DockA", PastSpawn, rt);
+            pastSpawn.rotation = Quaternion.Euler(0, 180, 0);
+            var futureSpawn = Point("Spawn_Future_Top", FutureSpawn, rt);
+            futureSpawn.rotation = Quaternion.Euler(0, 225, 0);
 
             // player
             var player = new GameObject("Player");
@@ -553,12 +974,14 @@ namespace Prototype.EditorTools
                 cam = camGo.GetComponent<Camera>();
             }
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = Hex("#F3EDE2");
+            cam.backgroundColor = Hex("#EEF3F0");
             cam.orthographic = true;
-            cam.orthographicSize = 9f;
+            cam.orthographicSize = 10f;
             var follow = cam.GetComponent<IsoCameraFollow>();
             if (!follow) follow = cam.gameObject.AddComponent<IsoCameraFollow>();
             follow.target = player.transform;
+            follow.size = 10f;
+            follow.maxSize = 24f;
             cam.transform.rotation = Quaternion.Euler(follow.eulerAngles);
             cam.transform.position = player.transform.position + follow.targetOffset - cam.transform.forward * follow.distance;
             pc.cam = cam;
@@ -593,36 +1016,17 @@ namespace Prototype.EditorTools
 
         // ------------------------------------------------------------------ prop recipes
 
-        static void PlantSpot(string name, PlantingSpot.PlantType type, Vector3 center, Vector3 interactAt, Transform parent)
+        static GameObject AddLink(string name, Vector3 start, Vector3 end, float width, Transform parent)
         {
-            Box(name + "_Soil", center + new Vector3(-0.8f, 0, -0.7f), center + new Vector3(0.8f, 0.06f, 0.7f), "Soil", parent, false);
-            var go = Trigger(name, center, new Vector3(1.8f, 1.2f, 1.8f), parent, new Vector3(0, 0.5f, 0));
-            var spot = go.AddComponent<PlantingSpot>();
-            spot.type = type;
-            spot.prompt = type == PlantingSpot.PlantType.Tree ? "种下一棵树苗" : "种下一株藤蔓";
-            spot.interactionPoint = Point("InteractionPoint", interactAt, go.transform);
-            var sprout = new GameObject("Sprout").transform;
-            sprout.SetParent(go.transform, false);
-            sprout.localPosition = new Vector3(0, 0.06f, 0);
-            var sproutArt = type == PlantingSpot.PlantType.Tree ? Art(a => a.sapling) : Art(a => a.vineSprout);
-            if (sproutArt)
-            {
-                Visual(sproutArt, type == PlantingSpot.PlantType.Tree ? "SaplingModel" : "VineSproutModel", sprout, Vector3.zero);
-            }
-            else if (type == PlantingSpot.PlantType.Tree)
-            {
-                Shape(PrimitiveType.Cylinder, "Stem", sprout.position + Vector3.up * 0.3f, new Vector3(0.08f, 0.3f, 0.08f), "Trunk", sprout);
-                Shape(PrimitiveType.Sphere, "Leaves", sprout.position + Vector3.up * 0.75f, new Vector3(0.5f, 0.45f, 0.5f), "LeafLight", sprout);
-            }
-            else
-            {
-                Shape(PrimitiveType.Cylinder, "Stem", sprout.position + Vector3.up * 0.25f, new Vector3(0.05f, 0.25f, 0.05f), "Vine", sprout);
-                Shape(PrimitiveType.Sphere, "Leaf1", sprout.position + new Vector3(0.12f, 0.4f, 0), Vector3.one * 0.16f, "LeafLight", sprout);
-                Shape(PrimitiveType.Sphere, "Leaf2", sprout.position + new Vector3(-0.1f, 0.28f, 0.05f), Vector3.one * 0.14f, "LeafLight", sprout);
-                Shape(PrimitiveType.Sphere, "Leaf3", sprout.position + new Vector3(0, 0.52f, -0.06f), Vector3.one * 0.12f, "LeafLight", sprout);
-            }
-            sprout.gameObject.SetActive(false);
-            spot.sprout = sprout;
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.transform.position = Vector3.zero;
+            var link = go.AddComponent<NavMeshLink>();
+            link.startPoint = start;
+            link.endPoint = end;
+            link.width = width;
+            link.bidirectional = true;
+            return go;
         }
 
         static void SmallFish(Transform v)
@@ -635,10 +1039,10 @@ namespace Prototype.EditorTools
 
         static void SmallBird(Transform b)
         {
-            Shape(PrimitiveType.Sphere, "Body", b.position, new Vector3(0.42f, 0.38f, 0.42f), "Bird", b);
-            Shape(PrimitiveType.Cube, "Beak", b.position + new Vector3(0, 0.03f, 0.23f), new Vector3(0.1f, 0.08f, 0.12f), "Beak", b);
-            Shape(PrimitiveType.Sphere, "EyeL", b.position + new Vector3(0.11f, 0.08f, 0.17f), Vector3.one * 0.06f, "Eye", b);
-            Shape(PrimitiveType.Sphere, "EyeR", b.position + new Vector3(-0.11f, 0.08f, 0.17f), Vector3.one * 0.06f, "Eye", b);
+            LShape(PrimitiveType.Sphere, "Body", Vector3.zero, new Vector3(0.42f, 0.38f, 0.42f), Vector3.zero, "Bird", b);
+            LShape(PrimitiveType.Cube, "Beak", new Vector3(0, 0.03f, 0.23f), new Vector3(0.1f, 0.08f, 0.12f), Vector3.zero, "Beak", b);
+            LShape(PrimitiveType.Sphere, "EyeL", new Vector3(0.11f, 0.08f, 0.17f), Vector3.one * 0.06f, Vector3.zero, "Eye", b);
+            LShape(PrimitiveType.Sphere, "EyeR", new Vector3(-0.11f, 0.08f, 0.17f), Vector3.one * 0.06f, Vector3.zero, "Eye", b);
         }
 
         static void BigBird(Transform t)
@@ -651,46 +1055,194 @@ namespace Prototype.EditorTools
                 Visual(m, "BigBirdModel", visual, Vector3.zero);
                 return;
             }
-            Shape(PrimitiveType.Sphere, "Body", t.TransformPoint(0, 1.0f, 0), new Vector3(1.6f, 1.3f, 1.8f), "Bird", visual);
-            Shape(PrimitiveType.Sphere, "Head", t.TransformPoint(0, 1.8f, 0.7f), Vector3.one * 0.9f, "Bird", visual);
-            Shape(PrimitiveType.Cube, "Beak", t.TransformPoint(0, 1.75f, 1.25f), new Vector3(0.3f, 0.22f, 0.4f), "Beak", visual);
-            Shape(PrimitiveType.Sphere, "WingL", t.TransformPoint(0.9f, 1.1f, -0.1f), new Vector3(0.4f, 0.9f, 1.4f), "Bird", visual);
-            Shape(PrimitiveType.Sphere, "WingR", t.TransformPoint(-0.9f, 1.1f, -0.1f), new Vector3(0.4f, 0.9f, 1.4f), "Bird", visual);
-            Shape(PrimitiveType.Sphere, "EyeL", t.TransformPoint(0.32f, 1.95f, 1.05f), Vector3.one * 0.14f, "Eye", visual);
-            Shape(PrimitiveType.Sphere, "EyeR", t.TransformPoint(-0.32f, 1.95f, 1.05f), Vector3.one * 0.14f, "Eye", visual);
-            foreach (Transform c in visual) c.rotation = t.rotation;
+            LShape(PrimitiveType.Sphere, "Body", new Vector3(0, 1.0f, 0), new Vector3(1.6f, 1.3f, 1.8f), Vector3.zero, "Bird", visual);
+            LShape(PrimitiveType.Sphere, "Head", new Vector3(0, 1.8f, 0.7f), Vector3.one * 0.9f, Vector3.zero, "Bird", visual);
+            LShape(PrimitiveType.Cube, "Beak", new Vector3(0, 1.75f, 1.25f), new Vector3(0.3f, 0.22f, 0.4f), Vector3.zero, "Beak", visual);
+            LShape(PrimitiveType.Sphere, "WingL", new Vector3(0.9f, 1.1f, -0.1f), new Vector3(0.4f, 0.9f, 1.4f), Vector3.zero, "BirdWing", visual);
+            LShape(PrimitiveType.Sphere, "WingR", new Vector3(-0.9f, 1.1f, -0.1f), new Vector3(0.4f, 0.9f, 1.4f), Vector3.zero, "BirdWing", visual);
+            LShape(PrimitiveType.Sphere, "EyeL", new Vector3(0.32f, 1.95f, 1.05f), Vector3.one * 0.14f, Vector3.zero, "Eye", visual);
+            LShape(PrimitiveType.Sphere, "EyeR", new Vector3(-0.32f, 1.95f, 1.05f), Vector3.one * 0.14f, Vector3.zero, "Eye", visual);
         }
 
-        static void BigFish(Transform t)
+        /// <summary>Long flowing tail feathers and a small crest, so the grown bird reads as a phoenix.</summary>
+        static void PhoenixTail(Transform visual)
         {
-            var visual = new GameObject("Visual").transform;
-            visual.SetParent(t, false);
-            var m = Art(a => a.bigFish);
-            if (m)
+            if (!visual) return;
+            for (int k = -3; k <= 3; k++)
             {
-                Visual(m, "BigFishModel", visual, Vector3.zero);
-                return;
+                float spread = k * 13f;
+                var rot = Quaternion.Euler(-104f + Mathf.Abs(k) * 5f, spread, 0);
+                Vector3 baseP = new Vector3(k * 0.08f, 1.15f, -0.85f);
+                Vector3 dir = rot * Vector3.up;
+                float len = 1.6f - Mathf.Abs(k) * 0.15f;
+                LShape(PrimitiveType.Capsule, "Tail" + k, baseP + dir * len, new Vector3(0.24f, len, 0.1f), rot.eulerAngles,
+                    (k & 1) == 0 ? "Feather" : "FeatherLight", visual);
             }
-            Shape(PrimitiveType.Sphere, "Body", t.TransformPoint(0, 0.3f, 0), new Vector3(1.6f, 0.9f, 3.0f), "Fish", visual);
-            Shape(PrimitiveType.Cube, "Tail", t.TransformPoint(0, 0.3f, -1.7f), new Vector3(0.15f, 1.0f, 0.6f), "Fish", visual);
-            Shape(PrimitiveType.Cube, "Fin", t.TransformPoint(0, 0.8f, -0.2f), new Vector3(0.1f, 0.4f, 0.8f), "Beak", visual);
-            Shape(PrimitiveType.Sphere, "EyeL", t.TransformPoint(0.6f, 0.5f, 1.0f), Vector3.one * 0.18f, "Eye", visual);
-            Shape(PrimitiveType.Sphere, "EyeR", t.TransformPoint(-0.6f, 0.5f, 1.0f), Vector3.one * 0.18f, "Eye", visual);
+            for (int k = -1; k <= 1; k++)
+                LShape(PrimitiveType.Capsule, "Crest" + k, new Vector3(k * 0.1f, 2.55f, 0.35f), new Vector3(0.07f, 0.28f, 0.07f),
+                    new Vector3(-25f, 0, k * 22f), "Feather", visual);
         }
 
-        static void Tree(Transform parent, Vector3 basePos, float s)
+        static void WhaleModel(Transform w, bool withSpout = true)
         {
-            var g = Group("Tree", parent);
-            var trunk = Shape(PrimitiveType.Cylinder, "Trunk", basePos + Vector3.up * 0.5f * s, new Vector3(0.35f, 0.5f, 0.35f) * s, "Trunk", g, true);
-            var m = Art(a => a.pineTree);
-            if (m)
+            var v = LPoint("Visual", Vector3.zero, w);
+            LShape(PrimitiveType.Sphere, "Body", new Vector3(0, 0.35f, 0), new Vector3(3.2f, 2.1f, 6.0f), Vector3.zero, "Whale", v);
+            LShape(PrimitiveType.Sphere, "Belly", new Vector3(0, -0.05f, 0.5f), new Vector3(2.9f, 1.4f, 4.8f), Vector3.zero, "WhaleBelly", v);
+            LShape(PrimitiveType.Sphere, "Tailstock", new Vector3(0, 0.5f, -3.0f), new Vector3(1.2f, 0.9f, 2.0f), Vector3.zero, "Whale", v);
+            LShape(PrimitiveType.Cube, "FlukeL", new Vector3(0.75f, 0.8f, -3.9f), new Vector3(1.5f, 0.12f, 0.75f), new Vector3(0, -25, 8), "Whale", v);
+            LShape(PrimitiveType.Cube, "FlukeR", new Vector3(-0.75f, 0.8f, -3.9f), new Vector3(1.5f, 0.12f, 0.75f), new Vector3(0, 25, -8), "Whale", v);
+            LShape(PrimitiveType.Cube, "FinL", new Vector3(1.6f, 0.0f, 0.8f), new Vector3(1.1f, 0.1f, 0.5f), new Vector3(0, -30, -20), "Whale", v);
+            LShape(PrimitiveType.Cube, "FinR", new Vector3(-1.6f, 0.0f, 0.8f), new Vector3(1.1f, 0.1f, 0.5f), new Vector3(0, 30, 20), "Whale", v);
+            LShape(PrimitiveType.Sphere, "EyeL", new Vector3(1.35f, 0.55f, 1.7f), Vector3.one * 0.2f, Vector3.zero, "Eye", v);
+            LShape(PrimitiveType.Sphere, "EyeR", new Vector3(-1.35f, 0.55f, 1.7f), Vector3.one * 0.2f, Vector3.zero, "Eye", v);
+            if (!withSpout) return;
+            var spout = LPoint("Spout", new Vector3(0, 1.4f, 1.0f), v);
+            LShape(PrimitiveType.Cylinder, "Jet", new Vector3(0, 0.5f, 0), new Vector3(0.14f, 0.5f, 0.14f), Vector3.zero, "Water", spout);
+            for (int k = 0; k < 5; k++)
             {
-                HideMesh(trunk); // keeps the trunk collider
-                Visual(m, "PineModel", g, basePos, Yaw(basePos), Vector3.one * s);
-                return;
+                float a = k * 72f * Mathf.Deg2Rad;
+                LShape(PrimitiveType.Sphere, "Drop" + k, new Vector3(Mathf.Cos(a) * 0.35f, 1.0f + (k % 2) * 0.15f, Mathf.Sin(a) * 0.35f),
+                    Vector3.one * 0.16f, Vector3.zero, "Water", spout);
             }
-            Shape(PrimitiveType.Cube, "Crown1", basePos + Vector3.up * 1.6f * s, new Vector3(1.4f, 1.4f, 1.4f) * s, "Leaf", g, false, new Vector3(45, 45, 0));
-            Shape(PrimitiveType.Cube, "Crown2", basePos + Vector3.up * 2.5f * s, new Vector3(0.9f, 0.9f, 0.9f) * s, "Leaf", g, false, new Vector3(45, 45, 0));
+            var hop = spout.gameObject.AddComponent<IdleHop>();
+            hop.interval = 1.6f;
+            hop.height = 0.35f;
+            hop.hopTime = 0.6f;
+            hop.sway = 0f;
+        }
+
+        static void BigTree(Transform g)
+        {
+            var pivot = new Vector3(17.4f, 10.5f, 13f);
+            var trunk = Sculpt.Save(Sculpt.Trunk("BigTreeTrunk",
+                new[] { new Vector3(17.3f, 7.6f, 13.2f), new Vector3(17.35f, 9.5f, 13.1f), new Vector3(17.5f, 11.6f, 12.9f), new Vector3(17.8f, 13.6f, 12.6f) },
+                new[] { 1.0f, 0.72f, 0.56f, 0.4f }, pivot, 77, true, false, false,
+                new List<(float, Vector3, float, float)>
+                {
+                    (0.55f, new Vector3(1f, 0.8f, -0.4f), 2.0f, 0.24f), (0.62f, new Vector3(-0.7f, 0.9f, 0.6f), 1.8f, 0.22f),
+                    (0.78f, new Vector3(0.3f, 0.8f, 1f), 1.6f, 0.18f), (0.4f, new Vector3(0.6f, 0.5f, 0.9f), 1.0f, 0.14f),
+                }), "BigTreeTrunk");
+            MeshObject("Trunk", trunk, g, pivot, "Bark", "WoodInner");
+            var c = new Vector3(17.9f, 14.3f, 12.6f);
+            var blobs = new (Vector3 o, float r, string m)[]
+            {
+                (new Vector3(0, 0, 0), 2.2f, "Palm"), (new Vector3(1.6f, -0.4f, -0.6f), 1.6f, "PalmLight"), (new Vector3(-1.3f, -0.3f, 0.8f), 1.5f, "Leaf"),
+                (new Vector3(0.4f, 0.9f, 0.9f), 1.5f, "PalmLight"), (new Vector3(0.9f, -0.3f, 1.5f), 1.3f, "Palm"), (new Vector3(-0.9f, 0.5f, -1.2f), 1.4f, "PalmLight"),
+                (new Vector3(1.8f, 0.6f, 0.6f), 1.1f, "Leaf"), (new Vector3(-0.2f, 1.4f, -0.3f), 1.4f, "Palm"), (new Vector3(-1.6f, 0.9f, 0.1f), 1.0f, "LeafLight"),
+            };
+            foreach (var (o, r, m) in blobs)
+                Shape(PrimitiveType.Sphere, "Leaves", c + o, new Vector3(r * 2f, r * 1.75f, r * 2f), m, g, false, new Vector3(0, o.x * 20f, 0));
+        }
+
+        static void Palm(Transform parent, Vector3 basePos, float s)
+        {
+            var g = Group("Palm", parent);
+            float yaw = Yaw(basePos);
+            Vector3 lean = Quaternion.Euler(0, yaw, 0) * new Vector3(0, 0, 0.14f);
+            Vector3 p = basePos;
+            for (int k = 0; k < 4; k++)
+            {
+                Vector3 q = p + (Vector3.up * 0.85f + lean * (k + 1)) * s;
+                Stick("Trunk" + k, p, q, (0.2f - 0.025f * k) * s, (k & 1) == 0 ? "Trunk" : "WoodDark", g);
+                p = q;
+            }
+            Shape(PrimitiveType.Sphere, "Nuts", p, Vector3.one * 0.38f * s, "WoodDark", g);
+            for (int a = 0; a < 7; a++)
+            {
+                var rot = Quaternion.Euler(28f + (a & 1) * 10f, yaw + a * (360f / 7f), 0);
+                Shape(PrimitiveType.Cube, "Frond" + a, p + rot * Vector3.forward * 0.95f * s, new Vector3(0.42f, 0.05f, 1.9f) * s,
+                    (a & 1) == 0 ? "Palm" : "PalmLight", g, false, rot.eulerAngles);
+            }
+        }
+
+        static void TropicalPlant(Transform parent, Vector3 basePos, float s)
+        {
+            var g = Group("TropicalPlant", parent);
+            float yaw = Yaw(basePos);
+            for (int k = 0; k < 7; k++)
+            {
+                var rot = Quaternion.Euler(-48f + (k % 3) * 12f, yaw + k * (360f / 7f), 0);
+                Shape(PrimitiveType.Cube, "Leaf" + k, basePos + Vector3.up * 0.12f * s + rot * Vector3.forward * 0.65f * s,
+                    new Vector3(0.45f, 0.05f, 1.35f) * s, (k & 1) == 0 ? "Palm" : "PalmLight", g, false, rot.eulerAngles);
+            }
+        }
+
+        static void RoundTree(Transform parent, Vector3 basePos, float s)
+        {
+            var g = Group("RoundTree", parent);
+            Stick("Trunk", basePos, basePos + Vector3.up * 1.7f * s, 0.18f * s, "Trunk", g);
+            Shape(PrimitiveType.Sphere, "Crown1", basePos + new Vector3(0, 2.2f, 0) * s, new Vector3(1.8f, 1.4f, 1.8f) * s, "Leaf", g);
+            Shape(PrimitiveType.Sphere, "Crown2", basePos + new Vector3(0.45f, 2.6f, 0.3f) * s, new Vector3(1.2f, 1.0f, 1.2f) * s, "LeafLight", g);
+            Shape(PrimitiveType.Sphere, "Crown3", basePos + new Vector3(-0.4f, 2.45f, -0.35f) * s, new Vector3(1.1f, 0.9f, 1.1f) * s, "LeafLight", g);
+        }
+
+        static void DryTuft(Transform parent, Vector3 pos)
+        {
+            var g = Group("DryTuft", parent);
+            float yaw = Yaw(pos);
+            for (int k = 0; k < 6; k++)
+            {
+                var rot = Quaternion.Euler(15f + (k % 3) * 8f, yaw + k * 60f, 0);
+                Vector3 dir = rot * Vector3.up;
+                Shape(PrimitiveType.Cube, "Blade" + k, pos + dir * 0.22f, new Vector3(0.05f, 0.45f + (k % 2) * 0.15f, 0.05f), "DryReed", g, false, rot.eulerAngles);
+            }
+        }
+
+        static void DeadTree(Transform parent, Vector3 basePos, float s)
+        {
+            var g = Group("DeadTree", parent);
+            Vector3 top = basePos + new Vector3(0.1f, 2.0f, 0.05f) * s;
+            Stick("Trunk", basePos, top, 0.14f * s, "DeadWood", g);
+            float yaw = Yaw(basePos);
+            for (int k = 0; k < 4; k++)
+            {
+                Vector3 from = Vector3.Lerp(basePos, top, 0.45f + k * 0.15f);
+                Vector3 dir = Quaternion.Euler(-50f, yaw + k * 95f, 0) * Vector3.forward;
+                Stick("Branch" + k, from, from + dir * (0.9f - k * 0.12f) * s, 0.06f * s, "DeadWood", g);
+            }
+        }
+
+        static void DeadBush(Transform parent, Vector3 pos)
+        {
+            var g = Group("DeadBush", parent);
+            float yaw = Yaw(pos);
+            for (int k = 0; k < 6; k++)
+            {
+                Vector3 dir = Quaternion.Euler(-35f - (k % 3) * 12f, yaw + k * 60f, 0) * Vector3.forward;
+                Stick("Twig" + k, pos, pos + dir * (0.55f + (k % 2) * 0.2f), 0.035f, "DeadWood", g);
+            }
+        }
+
+        static void Moss(Transform parent, Vector3 pos, float s)
+        {
+            Shape(PrimitiveType.Sphere, "Moss", pos, new Vector3(0.95f, 0.22f, 0.75f) * s, "Moss", parent, false, new Vector3(0, Yaw(pos), 0));
+        }
+
+        static void Flowers(Transform parent, Vector3 pos)
+        {
+            var g = Group("Flowers", parent);
+            float yaw = Yaw(pos);
+            for (int k = 0; k < 4; k++)
+            {
+                Vector3 off = Quaternion.Euler(0, yaw + k * 90f, 0) * new Vector3(0, 0, 0.22f + (k % 2) * 0.1f);
+                Vector3 head = pos + off + Vector3.up * (0.28f + (k % 2) * 0.08f);
+                Stick("Stem" + k, pos + off, head, 0.02f, "Leaf", g);
+                Shape(PrimitiveType.Sphere, "Bloom" + k, head, Vector3.one * 0.14f, (k & 1) == 0 ? "Flower" : "FlowerYellow", g);
+            }
+        }
+
+        /// <summary>A trailing vine: a thin stem from a to b with leaves along it.</summary>
+        static void LeafRun(Transform parent, Vector3 a, Vector3 b, int leaves)
+        {
+            var g = Group("LeafRun", parent);
+            Stick("Stem", a, b, 0.05f, "VineStem", g);
+            for (int k = 0; k < leaves; k++)
+            {
+                float t = (k + 0.5f) / leaves;
+                Vector3 p = Vector3.Lerp(a, b, t) + new Vector3(Mathf.Sin(k * 2.1f) * 0.12f, 0.06f, Mathf.Cos(k * 1.7f) * 0.12f);
+                Shape(PrimitiveType.Sphere, "Leaf" + k, p, new Vector3(0.32f, 0.12f, 0.24f), (k & 1) == 0 ? "Leaf" : "LeafLight", g, false,
+                    new Vector3(0, k * 57f, (k % 3) * 15f));
+            }
         }
 
         static void Shrub(Transform parent, Vector3 basePos, float s)
@@ -717,34 +1269,20 @@ namespace Prototype.EditorTools
             Shape(PrimitiveType.Cube, "Rock", pos, new Vector3(1.2f, 0.7f, 1.0f) * s, "Rubble", parent, false, new Vector3(12, 35, 8));
         }
 
-        static void Cottage(Transform parent, Vector3 basePos)
-        {
-            var g = Group("Cottage", parent);
-            var walls = Box("Walls", basePos + new Vector3(-1.4f, 0, -1.1f), basePos + new Vector3(1.4f, 1.9f, 1.1f), "HutWall", g);
-            var m = Art(a => a.hut);
-            if (m)
-            {
-                HideMesh(walls); // hut model walls are 1.3 x 0.9: scaled to the 2.8 x 2.2 walls collider, door facing the camera
-                Visual(m, "CottageModel", g, basePos, 0, new Vector3(2.15f, 2.0f, 2.45f));
-                return;
-            }
-            Box("Roof", basePos + new Vector3(-1.7f, 1.9f, -1.4f), basePos + new Vector3(1.7f, 2.4f, 1.4f), "Roof", g, false);
-            Box("RoofTop", basePos + new Vector3(-1.0f, 2.4f, -0.8f), basePos + new Vector3(1.0f, 2.8f, 0.8f), "Roof", g, false);
-        }
-
         /// <summary>A one-cube rubble ramp on cell (i, j) climbing toward -Z from <paramref name="level"/> to the next level,
         /// as greybox step colliders dressed with the rubble model when there is one.</summary>
-        static void RubbleStairs(string name, int i, int j, int level, Transform parent)
+        static Transform RubbleStairs(string name, int i, int j, int level, Transform parent)
         {
             var g = CellStairs(name, i, j, level, StairDir.TowardMinusZ, "Rubble", parent);
             var m = Art(a => a.rubbleSlope);
-            if (!m) return;
+            if (!m) return g;
             foreach (Transform step in g) HideMesh(step.gameObject);
             // the model is authored for 3 wide x 1.6 deep x 2 high with its pivot at the low front edge centre
             Visual(m, "RubbleModel", g, P(i + 0.5f, j + 1, level * C), 0, new Vector3(C / 3f, C / 2f, C / 1.6f));
+            return g;
         }
 
-        /// <summary>A walkable stepping stone in the river: box collider, dressed with the stone model when there is one.</summary>
+        /// <summary>A walkable stepping stone: box collider, dressed with the stone model when there is one.</summary>
         static void FordStone(string name, Vector3 min, Vector3 max, Transform parent, float yaw)
         {
             var box = Box(name, min, max, "Stone", parent);
@@ -757,7 +1295,6 @@ namespace Prototype.EditorTools
 
         // ------------------------------------------------------------------ art (ArtSet)
 
-        /// <summary>The ArtSet prefab picked by <paramref name="pick"/>, or null when there is no ArtSet or nothing is assigned.</summary>
         static GameObject Art(System.Func<ArtSet, GameObject> pick)
         {
             if (!art) return null;
@@ -777,7 +1314,6 @@ namespace Prototype.EditorTools
             return go;
         }
 
-        /// <summary>Keeps a greybox object's collider (walkable or blocking) but drops its mesh, once a model covers it.</summary>
         static void HideMesh(GameObject go)
         {
             Object.DestroyImmediate(go.GetComponent<MeshRenderer>());
@@ -792,7 +1328,7 @@ namespace Prototype.EditorTools
         /// <summary>
         /// A column of whole cubes on cell (i, j) from level <paramref name="from"/> up to level <paramref name="to"/>
         /// (top surface y = to * C). One collider covers the whole column; the visible cubes have none. The top cube gets a
-        /// thin <paramref name="cap"/> (grass, sand...). Shades alternate like a checkerboard so every cube reads on its own.
+        /// thin <paramref name="cap"/>. Shades alternate like a checkerboard so every cube reads on its own.
         /// </summary>
         static Transform Column(string name, int i, int j, int from, int to, string cap, Transform parent)
         {
@@ -812,10 +1348,8 @@ namespace Prototype.EditorTools
             return g;
         }
 
-        /// <summary>Checkerboard shade: odd cubes use the "Dark" partner material.</summary>
         static string Shade(string mat, int i, int j, int k) => ((i + j + k) & 1) == 0 ? mat : mat + "Dark";
 
-        /// <summary>Stairs filling cell (i, j), climbing one cube from <paramref name="level"/> toward -X or -Z.</summary>
         static Transform CellStairs(string name, int i, int j, int level, StairDir dir, string mat, Transform parent) =>
             Stairs(name, i * C, (i + 1) * C, j * C, (j + 1) * C, level * C, (level + 1) * C, dir, mat, parent);
 
@@ -851,6 +1385,7 @@ namespace Prototype.EditorTools
             return go;
         }
 
+        /// <summary>A primitive placed in world space (euler is a world rotation).</summary>
         static GameObject Shape(PrimitiveType type, string name, Vector3 worldPos, Vector3 scale, string mat, Transform parent,
             bool collider = false, Vector3? euler = null, bool localPos = false)
         {
@@ -862,6 +1397,35 @@ namespace Prototype.EditorTools
             go.transform.localScale = scale;
             go.GetComponent<Renderer>().sharedMaterial = mats[mat];
             if (!collider) Object.DestroyImmediate(go.GetComponent<Collider>());
+            return go;
+        }
+
+        /// <summary>A primitive placed in its parent's local space, without a collider.</summary>
+        static GameObject LShape(PrimitiveType type, string name, Vector3 localPos, Vector3 localScale, Vector3 localEuler, string mat, Transform parent)
+        {
+            var go = GameObject.CreatePrimitive(type);
+            go.name = name;
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            go.transform.localRotation = Quaternion.Euler(localEuler);
+            go.transform.localScale = localScale;
+            go.GetComponent<Renderer>().sharedMaterial = mats[mat];
+            Object.DestroyImmediate(go.GetComponent<Collider>());
+            return go;
+        }
+
+        /// <summary>A cylinder from a to b (world points), without a collider.</summary>
+        static GameObject Stick(string name, Vector3 a, Vector3 b, float radius, string mat, Transform parent)
+        {
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            go.name = name;
+            go.transform.SetParent(parent, false);
+            Vector3 d = b - a;
+            go.transform.position = (a + b) * 0.5f;
+            go.transform.rotation = Quaternion.FromToRotation(Vector3.up, d.sqrMagnitude > 1e-6f ? d.normalized : Vector3.up);
+            go.transform.localScale = new Vector3(radius * 2f, d.magnitude * 0.5f, radius * 2f);
+            go.GetComponent<Renderer>().sharedMaterial = mats[mat];
+            Object.DestroyImmediate(go.GetComponent<Collider>());
             return go;
         }
 
@@ -909,6 +1473,14 @@ namespace Prototype.EditorTools
             return t;
         }
 
+        static Transform LPoint(string name, Vector3 localPos, Transform parent)
+        {
+            var t = new GameObject(name).transform;
+            t.SetParent(parent, false);
+            t.localPosition = localPos;
+            return t;
+        }
+
         // ------------------------------------------------------------------ materials
 
         static void LoadMaterials()
@@ -927,12 +1499,63 @@ namespace Prototype.EditorTools
                     AssetDatabase.CreateAsset(m, path);
                 }
                 m.SetColor("_BaseColor", Hex(hex));
-                m.SetFloat("_Smoothness", name == "Water" ? 0.6f : 0.12f);
+                m.SetFloat("_Smoothness", name == "Water" || name == "Bottle" ? 0.6f : 0.12f);
+                if (name == "Gold" || name == "Bubble")
+                {
+                    // the golden spot shines; the thought bubble stays bright white in shade
+                    m.EnableKeyword("_EMISSION");
+                    m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+                    m.SetColor("_EmissionColor", name == "Gold" ? Hex(hex) * 0.55f : new Color(0.45f, 0.45f, 0.45f));
+                }
                 m.enableInstancing = true;
                 EditorUtility.SetDirty(m);
                 mats[name] = m;
             }
+
+            // textured terrain (tileable, one tile per 4 m)
+            foreach (var (name, kind) in new[] { ("GroundDry", Sculpt.Tex.GroundDry), ("GroundLush", Sculpt.Tex.GroundLush),
+                                                 ("CliffDry", Sculpt.Tex.CliffDry), ("CliffLush", Sculpt.Tex.CliffLush) })
+            {
+                var tex = Sculpt.Save(Sculpt.MakeTexture(kind), "T_" + kind);
+                var m = mats[name];
+                m.SetTexture("_BaseMap", tex);
+                m.SetColor("_BaseColor", Color.white);
+                m.SetFloat("_Smoothness", 0.05f);
+                EditorUtility.SetDirty(m);
+            }
+            // the bottle is clear plastic; the water inside is a deeper, less transparent blue
+            MakeTransparent(mats["Glass"], 0.22f, 0.9f);
+            MakeTransparent(mats["WaterFill"], 0.82f, 0.7f);
+            // grass blades are single triangles seen from both sides
+            foreach (var name in new[] { "GrassBlade", "GrassBladeLight", "DryBlade", "DryBladeLight" })
+            {
+                mats[name].SetFloat("_Cull", 0f);
+                mats[name].doubleSidedGI = true;
+                EditorUtility.SetDirty(mats[name]);
+            }
             AssetDatabase.SaveAssets();
+        }
+
+        static void MakeTransparent(Material m, float alpha, float smoothness)
+        {
+            m.SetFloat("_Surface", 1f);
+            m.SetFloat("_Blend", 0f);
+            m.SetOverrideTag("RenderType", "Transparent");
+            m.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            m.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            m.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
+            m.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
+            m.SetFloat("_ZWrite", 0f);
+            m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            m.renderQueue = (int)RenderQueue.Transparent + (m.name.Contains("Glass") ? 1 : 0);
+            m.SetShaderPassEnabled("DepthOnly", false);
+            m.SetShaderPassEnabled("ShadowCaster", false);
+            var c = m.GetColor("_BaseColor");
+            c.a = alpha;
+            m.SetColor("_BaseColor", c);
+            m.SetFloat("_Smoothness", smoothness);
+            EditorUtility.SetDirty(m);
         }
 
         static Color Hex(string hex)
@@ -942,3 +1565,4 @@ namespace Prototype.EditorTools
         }
     }
 }
+

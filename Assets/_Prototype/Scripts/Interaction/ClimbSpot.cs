@@ -3,13 +3,15 @@ using UnityEngine;
 namespace Prototype
 {
     /// <summary>
-    /// Level 2: the grown vine. Clicking it walks the player to the other end; the actual climb happens
+    /// A climbable link (the grown vine, the tree stump). Clicking it walks the player to the other end; the actual climb happens
     /// on the NavMeshLink (PlayerController.TraverseLink), so plain ground clicks also route through it.
     /// </summary>
     public class ClimbSpot : Interactable
     {
         public Transform top;
         public Transform bottom;
+        public string downText = "顺着藤蔓爬下去";
+        public string upText = "顺着藤蔓爬上去";
 
         void Reset() => prompt = "顺着藤蔓爬过去";
 
@@ -24,7 +26,7 @@ namespace Prototype
         public override Vector3 InteractionPosition => Nearest().position;
 
         public override string GetPrompt(PlayerController player) =>
-            Nearest() == top ? "顺着藤蔓爬下去" : "顺着藤蔓爬上去";
+            Nearest() == top ? downText : upText;
 
         public override void Interact(PlayerController player)
         {

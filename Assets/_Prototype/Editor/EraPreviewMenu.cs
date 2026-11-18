@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Prototype.EditorTools
 {
-    /// <summary>Editor-only: show just one era of the mountain while editing (Prototype/Preview/...).</summary>
+    /// <summary>Editor-only: show just one era of the pyramid while editing (Prototype/Preview/...).</summary>
     public static class EraPreviewMenu
     {
         public static Transform Root()
@@ -17,10 +17,10 @@ namespace Prototype.EditorTools
         [MenuItem("Prototype/Preview/Level 1 (Past)")]
         static void Past() => Apply(Era.Past, ProgressFlags.None);
 
-        [MenuItem("Prototype/Preview/Level 2 (all helpers)")]
+        [MenuItem("Prototype/Preview/Level 2 (vine grown)")]
         static void FutureAll() => Apply(Era.Future, ProgressFlags.All);
 
-        [MenuItem("Prototype/Preview/Level 2 (no helpers)")]
+        [MenuItem("Prototype/Preview/Level 2 (vine not watered)")]
         static void FutureNone() => Apply(Era.Future, ProgressFlags.None);
 
         [MenuItem("Prototype/Preview/Show Everything")]
@@ -29,6 +29,7 @@ namespace Prototype.EditorTools
             var root = Root();
             if (!root) return;
             EraObject.ShowAll(root);
+            EraMaterialSwap.ApplyAll(root, Era.Past);
             EditorSceneManager.MarkSceneDirty(root.gameObject.scene);
         }
 
@@ -37,6 +38,7 @@ namespace Prototype.EditorTools
             var root = Root();
             if (!root) return;
             EraObject.ApplyAll(root, era, flags);
+            EraMaterialSwap.ApplyAll(root, era);
             EditorSceneManager.MarkSceneDirty(root.gameObject.scene);
         }
     }

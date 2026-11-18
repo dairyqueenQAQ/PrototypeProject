@@ -7,7 +7,7 @@ namespace Prototype
 {
     /// <summary>
     /// Click-to-move capsule: walks on the NavMesh, walks up to clicked interactables and uses them,
-    /// carries the small fish, rides helpers, and climbs NavMeshLinks (the grown vine).
+    /// carries the small fish / the water bottle, rides helpers, and climbs NavMeshLinks (the grown vine).
     /// </summary>
     [RequireComponent(typeof(NavMeshAgent))]
     public class PlayerController : MonoBehaviour
@@ -20,6 +20,7 @@ namespace Prototype
 
         NavMeshAgent agent;
         Interactable target;
+        int targetRetries;
         Coroutine linkRoutine;
         int lockCount;
         Transform homeParent;
@@ -28,7 +29,7 @@ namespace Prototype
 
         public NavMeshAgent Agent => agent;
         public bool IsLocked => lockCount > 0;
-        public StrandedFish Carried { get; private set; }
+        public Carriable Carried { get; private set; }
         public Interactable Hovered => hovered;
 
         void Awake()
@@ -51,18 +52,38 @@ namespace Prototype
             if (IsLocked || !agent.enabled) return;
 
             var pointer = Pointer.current;
-            if (pointer != null && pointer.press.wasPressedThisFrame) HandleClick(pointer.position.ReadValue());
+            if (pointer != null && pointer.press.wasPressedThisFrame && !HUD.IsOverUI(pointer.position.ReadValue())) HandleClick(pointer.position.ReadValue());
             CheckArrival();
         }
 
         // ---------- input ----------
 
+        /// <summary>Solid ground under the pointer (trigger boxes are ignored).</summary>
         bool RaycastScreen(Vector2 screenPos, out RaycastHit hit)
         {
             hit = default;
             if (!cam) return false;
             var ray = cam.ScreenPointToRay(screenPos);
-            return Physics.Raycast(ray, out hit, 500f, ~0, QueryTriggerInteraction.Collide);
+            return Physics.Raycast(ray, out hit, 500f, ~0, QueryTriggerInteraction.Ignore);
+        }
+
+        /// <summary>
+        /// The nearest usable interactable under the pointer. Trigger boxes can overlap on screen (the watered vine and
+        /// the log beside it), so every trigger along the ray is checked in order until a solid collider blocks it.
+        /// </summary>
+        Interactable PickInteractable(Vector2 screenPos)
+        {
+            if (!cam) return null;
+            var ray = cam.ScreenPointToRay(screenPos);
+            var hits = Physics.RaycastAll(ray, 500f, ~0, QueryTriggerInteraction.Collide);
+            System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+            foreach (var h in hits)
+            {
+                var it = h.collider.GetComponentInParent<Interactable>();
+                if (it && it.isActiveAndEnabled && it.CanInteract(this)) return it;
+                if (!h.collider.isTrigger) break;
+            }
+            return null;
         }
 
         void UpdateHover()
@@ -70,23 +91,20 @@ namespace Prototype
             hovered = null;
             var pointer = Pointer.current;
             if (pointer == null || IsLocked) return;
-            if (RaycastScreen(pointer.position.ReadValue(), out var hit))
-            {
-                var it = hit.collider.GetComponentInParent<Interactable>();
-                if (it && it.isActiveAndEnabled && it.CanInteract(this)) hovered = it;
-            }
+            hovered = PickInteractable(pointer.position.ReadValue());
         }
 
         void HandleClick(Vector2 screenPos)
         {
-            if (!RaycastScreen(screenPos, out var hit)) return;
-            var it = hit.collider.GetComponentInParent<Interactable>();
-            if (it && it.isActiveAndEnabled && it.CanInteract(this))
+            var it = PickInteractable(screenPos);
+            if (it)
             {
                 target = it;
+                targetRetries = 0;
                 SetDestination(it.InteractionPosition);
                 return;
             }
+            if (!RaycastScreen(screenPos, out var hit)) return;
             if (NavMesh.SamplePosition(hit.point, out var navHit, 1.5f, NavMesh.AllAreas))
             {
                 target = null;
@@ -122,7 +140,21 @@ namespace Prototype
             }
             else if (!agent.pathPending && agent.isOnNavMesh && !agent.hasPath)
             {
-                target = null; // could not get there
+                // the agent stopped: if it got close (it can halt a little short of the point), use it anyway
+                var it = target;
+                if (d.magnitude <= it.range + 0.9f && vertical < 1.5f)
+                {
+                    target = null;
+                    FaceTowards(it.transform.position);
+                    it.Interact(this);
+                }
+                else if (targetRetries < 3)
+                {
+                    // the path was dropped on the way (e.g. right after climbing a link): head for it again
+                    targetRetries++;
+                    SetDestination(p);
+                }
+                else target = null;
             }
         }
 
@@ -165,19 +197,46 @@ namespace Prototype
 
         // ---------- carrying ----------
 
-        public void PickUp(StrandedFish fish)
+        public void PickUp(Carriable item)
         {
-            Carried = fish;
-            fish.transform.SetParent(carryAnchor, true);
-            StartCoroutine(Tween.Move(fish.transform, Vector3.zero, 0.3f, 0.6f, local: true));
+            Carried = item;
+            item.transform.SetParent(carryAnchor, true);
+            StartCoroutine(Tween.Move(item.transform, Vector3.zero, 0.3f, 0.6f, local: true));
         }
 
-        public StrandedFish DropCarried()
+        public Carriable DropCarried()
         {
             var f = Carried;
             Carried = null;
             if (f) f.transform.SetParent(null, true);
             return f;
+        }
+
+        /// <summary>Drops and hides whatever is carried (used when the era changes).</summary>
+        public void ClearCarried()
+        {
+            var c = DropCarried();
+            if (c) c.gameObject.SetActive(false);
+        }
+
+        // ---------- scripted climbing (the breaking log) ----------
+
+        /// <summary>Climbs in a straight line from one ground point to another, off the NavMesh.</summary>
+        public IEnumerator ClimbAlong(Vector3 fromGround, Vector3 toGround, Vector3? viaGround = null)
+        {
+            Lock();
+            target = null;
+            if (agent.isOnNavMesh) agent.ResetPath();
+            agent.enabled = false;
+            Vector3 off = Vector3.up * agent.baseOffset;
+            FaceTowards(toGround);
+            yield return MoveLinear(fromGround + off, agent.speed);
+            if (viaGround.HasValue) yield return MoveLinear(viaGround.Value + off, climbSpeed);
+            yield return MoveLinear(toGround + off, viaGround.HasValue ? agent.speed * 0.5f : climbSpeed);
+            agent.enabled = true;
+            agent.Warp(toGround);
+            if (agent.isOnNavMesh) agent.ResetPath();
+            Unlock();
         }
 
         // ---------- riding (big bird / big fish) ----------
@@ -209,16 +268,36 @@ namespace Prototype
         {
             Lock();
             var data = agent.currentOffMeshLinkData;
+            Vector3 off = Vector3.up * agent.baseOffset;
             Vector3 start = transform.position;
-            Vector3 end = data.endPos + Vector3.up * agent.baseOffset;
-            Vector3 mid = (start + end) * 0.5f;
-            Vector3 a = new Vector3(mid.x, start.y, mid.z);
-            Vector3 b = new Vector3(mid.x, end.y, mid.z);
+            Vector3 end = data.endPos + off;
             FaceTowards(end);
 
-            yield return MoveLinear(a, agent.speed);
-            yield return MoveLinear(b, climbSpeed);
-            yield return MoveLinear(end, agent.speed);
+            var owner = agent.navMeshOwner as Component;
+            var path = owner ? owner.GetComponent<LinkPath>() : null;
+            if (path && path.points != null && path.points.Length >= 2)
+            {
+                // follow the authored route (e.g. up over the boulders of the rock pile)
+                var pts = path.points;
+                int last = pts.Length - 1;
+                bool forward = (data.startPos - pts[0]).sqrMagnitude <= (data.startPos - pts[last]).sqrMagnitude;
+                for (int k = 1; k < last; k++)
+                {
+                    Vector3 p = (forward ? pts[k] : pts[last - k]) + off;
+                    FaceTowards(p);
+                    yield return MoveLinear(p, climbSpeed * 1.4f);
+                }
+                yield return MoveLinear(end, agent.speed * 0.6f);
+            }
+            else
+            {
+                Vector3 mid = (start + end) * 0.5f;
+                Vector3 a = new Vector3(mid.x, start.y, mid.z);
+                Vector3 b = new Vector3(mid.x, end.y, mid.z);
+                yield return MoveLinear(a, agent.speed);
+                yield return MoveLinear(b, climbSpeed);
+                yield return MoveLinear(end, agent.speed);
+            }
 
             agent.CompleteOffMeshLink();
             linkRoutine = null;
@@ -268,3 +347,4 @@ namespace Prototype
         }
     }
 }
+
