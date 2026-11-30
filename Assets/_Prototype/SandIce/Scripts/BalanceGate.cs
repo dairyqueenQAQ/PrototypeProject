@@ -20,13 +20,15 @@ namespace Prototype.SandIce
         LineRenderer ropeA, ropeB, ropeGate;
         float angle, angleVel;
         float gateRope;
+        float strain; // the beam creaks while sand goes in, but the gate does not move until the pan is full
 
         public float GateX => pivotX + halfLength * Mathf.Cos(maxAngle * Mathf.Deg2Rad);
         public float GateLeftEdge => GateX - gateWidth * 0.5f;
         public float PanX => pivotX - halfLength * Mathf.Cos(maxAngle * Mathf.Deg2Rad);
         Vector2 Pivot => new Vector2(pivotX, groundY + postHeight);
         float Fill => Mathf.Clamp01(loaded / need);
-        float TargetAngle => Mathf.Lerp(-maxAngle, maxAngle, Tween.Smooth(Fill));
+        // the gate stays shut while the pan fills and only swings fully open the moment the last of the sand goes in
+        float TargetAngle => Done ? maxAngle : -maxAngle;
 
         public void Build(float pivot, float ground, float needSand, Material lineMat)
         {
@@ -90,6 +92,7 @@ namespace Prototype.SandIce
             if (Done) return 0f;
             float a = Mathf.Min(amount, need - loaded);
             loaded += a;
+            if (a > 0f) strain = 1f;
             if (loaded >= need - 0.001f) Done = true;
             return a;
         }
@@ -107,9 +110,12 @@ namespace Prototype.SandIce
         {
             // a damped spring so the beam settles with a little wobble
             float dt = Time.deltaTime;
-            angleVel += (TargetAngle - angle) * 40f * dt;
-            angleVel *= Mathf.Exp(-6f * dt);
+            // stiff once it is free, so it snaps open with a short bounce
+            float k = Done ? 420f : 40f, damp = Done ? 9f : 6f;
+            angleVel += (TargetAngle - angle) * k * dt;
+            angleVel *= Mathf.Exp(-damp * dt);
             angle += angleVel * dt;
+            strain = Mathf.MoveTowards(strain, 0f, dt * 3f);
             Pose();
         }
 
@@ -119,7 +125,8 @@ namespace Prototype.SandIce
             var dir = new Vector2(Mathf.Cos(rad), Mathf.Sin(rad));
             Vector2 left = Pivot - dir * halfLength, right = Pivot + dir * halfLength;
             beam.position = Pivot;
-            beam.rotation = Quaternion.Euler(0f, 0f, angle);
+            float creak = Done ? 0f : strain * Fill * 0.8f * Mathf.Sin(Time.time * 47f);
+            beam.rotation = Quaternion.Euler(0f, 0f, angle + creak);
 
             var panPos = new Vector2(left.x, Mathf.Max(left.y - panRope, groundY + 0.27f));
             pan.position = panPos;
@@ -128,7 +135,7 @@ namespace Prototype.SandIce
             ropeB.SetPosition(0, left);
             ropeB.SetPosition(1, panPos + new Vector2(0.5f, 0.02f));
 
-            float gateBottom = Mathf.Max(groundY, right.y - gateRope);
+            float gateBottom = Done ? Mathf.Max(groundY, right.y - gateRope) : groundY;
             gate.position = new Vector3(GateX, gateBottom, 0f);
             ropeGate.SetPosition(0, right);
             ropeGate.SetPosition(1, new Vector2(GateX, gateBottom + gateHeight));

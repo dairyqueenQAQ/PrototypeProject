@@ -4,7 +4,8 @@ namespace Prototype.SandIce
 {
     /// <summary>
     /// The sand person's sand. Walking on snow knocks a chunk off every chunkDistance (a heap is left behind and the
-    /// body flinches smaller); puzzles take sand out through Pour. Body size equals the sand fraction.
+    /// body flinches smaller); puzzles take sand out through Pour. The body's area matches the sand left
+    /// (size = √fraction), so what he visibly loses is what lies on the snow and in the puzzles.
     /// Walking can never take him below Floor(), so he always has enough left for the puzzles ahead and the story
     /// ends exactly at endSand.
     /// </summary>
@@ -22,6 +23,8 @@ namespace Prototype.SandIce
 
         public int ChunksLost { get; private set; }
         public float Fraction => sand / 100f;
+        /// <summary>Linear body size for the sand left: area, not height, is proportional to sand.</summary>
+        public float Size => Mathf.Sqrt(Mathf.Max(0f, Fraction));
 
         public void Init(Walker w, Tuning t, SandTrail tr, Grains g)
         {
@@ -29,7 +32,7 @@ namespace Prototype.SandIce
             tuning = t;
             trail = tr;
             grains = g;
-            walker.size = Fraction;
+            walker.size = Size;
         }
 
         /// <summary>Call after the walker moved this frame.</summary>
@@ -54,8 +57,9 @@ namespace Prototype.SandIce
                 sand -= lose;
                 ChunksLost++;
                 float back = walker.facingRight ? -0.25f : 0.25f;
-                trail.DropPile(x + back * walker.size, lose, tuning.chunkSand);
-                grains.Puff(walker.transform.position + new Vector3(back * walker.size, 0.15f * walker.size, 0f), 9);
+                // on the open snow it smears flat onto the ground rather than piling up (only the puzzles get heaps)
+                trail.DropStain(x + back * walker.size, lose, tuning.chunkSand);
+                grains.Puff(walker.transform.position + new Vector3(back * walker.size, 0.15f * walker.size, 0f), 10, 1f);
                 walker.squashKick = 1f;
                 chunkLost?.Invoke();
             }
@@ -78,7 +82,7 @@ namespace Prototype.SandIce
         void Update()
         {
             // follow the sand amount quickly: a lost chunk reads as a step, pouring as a steady shrink
-            walker.size = Mathf.MoveTowards(walker.size, Fraction, Time.deltaTime * 1.4f);
+            walker.size = Mathf.MoveTowards(walker.size, Size, Time.deltaTime * 1.4f);
         }
     }
 }

@@ -152,14 +152,14 @@ MonoBehaviour:
     walkSpeed: 2.6
     uphillSlow: 0.55
     chunkDistance: 2
-    chunkSand: 2
-    endSand: 20
-    holeSand: 20
-    panSand: 18
-    pourRate: 10
+    chunkSand: 1
+    endSand: 50
+    holeSand: 14
+    panSand: 12
+    pourRate: 8
     streakSpacing: 0.4
     camSize: 5.5
-    camSizeSmall: 4.5
+    camSizeSmall: 5
   showNumbers: 0
   l1Step: 0
   l2Step: 0

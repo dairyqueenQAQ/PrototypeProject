@@ -13,11 +13,14 @@ namespace Prototype.SandIce
         // ------------------------------------------------------------ level 1
         public const string HintMove = "A / D  Move    ·    E  Interact";
         public const string PromptRead = "E  -  Read the letter";
+        /// <summary>Shown at 50% on the blank sheet until the player starts typing.</summary>
+        public const string TypePlaceholder = "Type your letter here...";
         public const string PromptWrite = "E  -  Write a reply";
         public const string HintGiveBird = "Give the letter to the bird.";
         public const string PromptGiveBird = "E  -  Give the letter to the bird";
         public const string HintNotYet = "You haven't written back yet.";
         public const string HintDepart = "Head right  →";
+        /// <summary>What the bird says before it flies off with the letter.</summary>
         public const string FriendGoodbye = "要出远门啊？路上小心，别走太久。";
         public const string HintSnow = "The snow is cold... every few steps, some of your sand falls away.";
         public const string HintHole = "The hole is full of freezing water. You can't get across.";
@@ -45,7 +48,9 @@ namespace Prototype.SandIce
         public const string PromptReadIce = "E  -  Read the letter";
         public const string HintBirdCame = "The bird brought a letter.";
         public const string DaysPassed = "很多天过去了。\n\n小沙一直没有来。";
-        public const string HintSearch = "A / D  Move    ·    Go find him";
+        public const string HintSearch = "←  Head left";
+        public const string PromptPickUp = "E  -  Pick it up";
+        public static string FoundCount(int found, int total) => $"Found  {found} / {total}";
         public const string IceSeesSand = "雪地里……怎么会有沙子？";
         public const string IceAtGate = "门被吊起来了。盘子里……也是沙子。";
         public const string IceAtHole = "这里原本是个冰窟窿……被沙子填平了。";

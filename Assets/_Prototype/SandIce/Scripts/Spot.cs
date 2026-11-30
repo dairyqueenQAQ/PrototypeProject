@@ -1,3 +1,5 @@
+using UnityEngine;
+
 namespace Prototype.SandIce
 {
     /// <summary>A place on the track where one character can press (or hold) E.</summary>
@@ -12,6 +14,8 @@ namespace Prototype.SandIce
         public bool hold;
         public System.Action press;
         public System.Action<float> holdTick;
+        /// <summary>Where the "!" / "E" marker floats (world space).</summary>
+        public System.Func<Vector3> mark;
 
         public bool Contains(float x) => x >= x0 && x <= x1;
     }

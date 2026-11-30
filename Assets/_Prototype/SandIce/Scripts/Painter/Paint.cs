@@ -8,7 +8,7 @@ namespace Prototype.SandIce
     /// Sprites are cached by key; the cache survives scene reloads and repaints anything Unity has unloaded.
     /// Local units are world units; most sprites have their pivot at the bottom centre (where they touch the ground).
     /// </summary>
-    public static class Paint
+    public static partial class Paint
     {
         static readonly Dictionary<string, Sprite> cache = new Dictionary<string, Sprite>();
 
@@ -52,7 +52,8 @@ namespace Prototype.SandIce
             r.Arc(-0.03f, 0.6f, 0.44f, Mathf.PI * 1.15f, Mathf.PI * 1.75f, 0.013f, Pal.InkSoft);
             r.Arc(0.47f, 0.6f, 0.17f, Mathf.PI * 1.2f, Mathf.PI * 1.8f, 0.012f, Pal.InkSoft);
             Sketch.Outline(r, shape, 0.026f, Pal.Ink, 1.7f);
-            Face(r, 0.16f, 0.33f, 1.02f, false);
+            // eyes are button props (Paint.ButtonEye) and the hat is a pine cone (Paint.PineConeHat), both added by SandIceGame
+            FaceNoEyes(r, 0.16f, 0.33f, 1.02f);
             return r.ToSprite(0f, 0f, true);
         });
 
@@ -82,7 +83,7 @@ namespace Prototype.SandIce
         /// <summary>The little ice person: the same blob, but translucent, faceted and cracked.</summary>
         public static Sprite IcePerson() => Cached("IcePerson", () =>
         {
-            var r = new Raster(-0.85f, -0.05f, 0.85f, 1.62f, 110f);
+            var r = new Raster(-0.85f, -0.05f, 0.85f, 1.66f, 110f);
             var shape = BlobShape(1f, 0.02f, 5.5f);
             var ink = Pal.Hex("35545C", 0.9f);
             Sketch.Wash(r, shape, Pal.A(Pal.Ice, 0.92f), 0.09f, 0.4f);
@@ -100,7 +101,11 @@ namespace Prototype.SandIce
             r.Line(-0.36f, 1.0f, -0.33f, 1.08f, 0.025f, Pal.A(Color.white, 0.85f));
             r.Polyline(0.01f, Pal.A(ink, 0.6f), new Vector2(-0.42f, 0.7f), new Vector2(-0.3f, 0.64f), new Vector2(-0.26f, 0.52f), new Vector2(-0.16f, 0.48f));
             Sketch.Outline(r, shape, 0.024f, ink, 2.9f, 0.008f);
-            Face(r, 0.16f, 0.33f, 1.02f, false);
+            FaceNoEyes(r, 0.16f, 0.33f, 1.0f);
+            // pebble eyes and a fringe of two kelp strands
+            DrawPebble(r, 0.16f, 1.03f, 0.05f, 0.042f, 61, ink);
+            DrawPebble(r, 0.33f, 1.01f, 0.047f, 0.04f, 62, ink);
+            DrawKelpFringe(r, 1f, ink);
             return r.ToSprite(0f, 0f, true);
         });
 
@@ -172,8 +177,8 @@ namespace Prototype.SandIce
         /// <summary>A small heap of sand left on the snow. Pivot at its base; the bottom edge is left open.</summary>
         public static Sprite Pile(int variant) => Cached("Pile" + variant, () =>
         {
-            float w = 0.24f + 0.04f * variant, h = 0.11f + 0.025f * (variant % 2);
-            var r = new Raster(-w - 0.06f, -0.004f, w + 0.06f, h + 0.06f, 110f);
+            float w = 0.3f + 0.05f * variant, h = 0.15f + 0.03f * (variant % 2);
+            var r = new Raster(-w - 0.22f, -0.004f, w + 0.22f, h + 0.08f, 110f);
             float seed = variant * 3.7f;
             Sdf shape = (x, y) =>
             {
@@ -181,9 +186,21 @@ namespace Prototype.SandIce
                 d = Sketch.SMin(d, Sketch.Ellipse(x, y, w * 0.55f, -0.02f, w * 0.35f, h * 0.6f), 0.04f);
                 return d + 0.02f * (Mathf.PerlinNoise(x * 9f + seed, y * 9f) - 0.5f);
             };
-            Sketch.Wash(r, shape, Pal.Sand);
-            Sketch.Stipple(r, shape, 160, 0.006f, 0.012f, Pal.SandDark, 30 + variant);
-            Sketch.Outline(r, shape, 0.018f, Pal.InkSoft, seed, 0.008f);
+            // a sandy stain spreading round the heap, so it reads from far away
+            r.Ellipse(0.02f, 0.012f, w + 0.18f, 0.035f, Pal.A(Pal.SandDark, 0.35f));
+            Sketch.Wash(r, shape, Pal.Sand, 0.07f, 0.5f);
+            Sketch.Hatch(r, (x, y) => Mathf.Max(shape(x, y), x - 0.02f), 0.035f, 60f, 0.008f, Pal.A(Pal.SandDark, 0.55f));
+            Sketch.Stipple(r, shape, 320, 0.006f, 0.014f, Pal.SandDark, 30 + variant);
+            Sketch.Stipple(r, shape, 80, 0.006f, 0.012f, Pal.SandLight, 40 + variant);
+            Sketch.Outline(r, shape, 0.024f, Pal.Ink, seed, 0.01f);
+            // a few loose grains thrown round it
+            var rng = new System.Random(60 + variant);
+            for (int i = 0; i < 14; i++)
+            {
+                float gx = (Rnd(rng) * 2f - 1f) * (w + 0.18f), gy = 0.01f + Rnd(rng) * 0.04f;
+                if (shape(gx, gy) < 0.01f) continue;
+                r.Disc(gx, gy, 0.012f + Rnd(rng) * 0.01f, Pal.Sand, Pal.A(Pal.SandDark, 0.9f), 0.006f);
+            }
             return r.ToSprite(0f, 0f, true);
         });
 
@@ -209,8 +226,8 @@ namespace Prototype.SandIce
         public static Sprite Streak() => Cached("Streak", () =>
         {
             var r = new Raster(-0.16f, -0.04f, 0.16f, 0.04f, 100f);
-            r.Ellipse(0f, 0f, 0.14f, 0.022f, Pal.A(Pal.Sand, 0.75f));
-            Sketch.Stipple(r, (x, y) => Sketch.Ellipse(x, y, 0f, 0f, 0.14f, 0.022f), 14, 0.005f, 0.009f, Pal.SandDark, 3);
+            r.Ellipse(0f, 0f, 0.15f, 0.028f, Pal.A(Pal.Sand, 0.95f));
+            Sketch.Stipple(r, (x, y) => Sketch.Ellipse(x, y, 0f, 0f, 0.15f, 0.028f), 26, 0.005f, 0.01f, Pal.SandDark, 3);
             return r.ToSprite(0f, 0f, true);
         });
 

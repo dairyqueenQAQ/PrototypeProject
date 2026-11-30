@@ -11,14 +11,15 @@ namespace Prototype.SandIce
             new Vector2(-16f, -6.2f), new Vector2(-6f, -5.6f), new Vector2(-2.2f, -2f), new Vector2(-0.4f, -0.5f), new Vector2(0.6f, 0f),
             new Vector2(22f, 0f), new Vector2(25f, 0.25f), new Vector2(29f, 1.1f), new Vector2(34f, 2.3f),
             new Vector2(39f, 3.5f), new Vector2(43f, 4.5f), new Vector2(49f, 4.5f), new Vector2(52f, 5.2f),
-            new Vector2(56f, 6.3f), new Vector2(59.5f, 7f), new Vector2(77f, 7f), new Vector2(82f, 7.6f),
-            new Vector2(87f, 8f), new Vector2(100f, 8f),
+            // a long flat stretch of snow after the sand person's last spot (72), where his buttons and pine cone fall off
+            new Vector2(56f, 6.3f), new Vector2(59.5f, 7f), new Vector2(81f, 7f), new Vector2(86f, 7.25f), new Vector2(91f, 7f),
+            new Vector2(97f, 7f), new Vector2(102f, 7.6f), new Vector2(107f, 8f), new Vector2(120f, 8f),
         };
 
         public const float SnowStart = 22f;
         public const float SeaSurface = -0.18f;
-        public const float WalkMinX = 0.8f, WalkMaxX = 95.5f;
-        public const float CamMinX = -3.5f, CamMaxX = 97f;
+        public const float WalkMinX = 0.8f, WalkMaxX = 115.5f;
+        public const float CamMinX = -3.5f, CamMaxX = 117f;
 
         public const float HouseX = 2.6f, SandStartX = 4.6f, TableX = 6.4f, PerchX = 9.8f;
         public const float FriendX = 13.4f, FriendHouseX = 16.2f, SignX = 20.8f;
@@ -30,7 +31,8 @@ namespace Prototype.SandIce
         /// <summary>Where the sand person's walk ends, a little past the gate.</summary>
         public const float SandEndX = 72f;
 
-        public const float IcePostX = 88.2f, IceStartX = 89.8f, IglooX = 92.8f;
+        /// <summary>The ice person's home, twice as far from SandEndX as it used to be.</summary>
+        public const float IcePostX = 108.2f, IceStartX = 109.8f, IglooX = 112.8f;
     }
 
     /// <summary>Builds the static scenery at runtime: ground, sea, sky layers and props.</summary>
@@ -303,11 +305,11 @@ namespace Prototype.SandIce
             for (int i = 0; i < shells.Length; i++)
                 Place(root, "Shell", Paint.Shell(i % 3), Z.Shell, On(shells[i], 0.02f), i % 2 == 1);
 
-            float[] rocks = { 26.3f, 31.6f, 36.9f, 41.2f, 50.6f, 54.8f, 58.3f, 74.6f, 79.6f, 84.3f, 95f };
+            float[] rocks = { 26.3f, 31.6f, 36.9f, 41.2f, 50.6f, 54.8f, 58.3f, 74.6f, 83.1f, 91.4f, 99.6f, 104.3f, 115f };
             for (int i = 0; i < rocks.Length; i++)
                 Place(root, "Rock", Paint.Rock(i % 5, true), Z.Prop + 2, On(rocks[i]), i % 2 == 0);
 
-            float[] pines = { 27.8f, 33.3f, 38.3f, 52.4f, 56.5f, 75.9f, 81.4f, 85.7f, 96.5f };
+            float[] pines = { 27.8f, 33.3f, 38.3f, 52.4f, 56.5f, 75.9f, 79.4f, 87.6f, 95.9f, 101.4f, 105.7f, 116.5f };
             for (int i = 0; i < pines.Length; i++)
                 Place(root, "Pine", Paint.Pine(i % 4), Z.Pine, On(pines[i], 0.1f), i % 2 == 1);
 

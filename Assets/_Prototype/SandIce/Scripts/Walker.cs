@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Prototype.SandIce
@@ -32,6 +33,20 @@ namespace Prototype.SandIce
         Transform scaler, wobble;
         float phase, moveBlend, idleT;
 
+        /// <summary>
+        /// Something worn on the body (button eyes, a pine cone hat). It rides along with the body's hop and lean
+        /// but is never scaled: when the body shrinks, the props stay full size and look bigger and bigger on him.
+        /// </summary>
+        class Prop
+        {
+            public SpriteRenderer sr;
+            /// <summary>Where it sits, in unscaled body units, for the current body size.</summary>
+            public System.Func<float, Vector2> anchor;
+            public float tilt;
+        }
+
+        readonly List<Prop> props = new List<Prop>();
+
         public void Init(Track t, Sprite sprite, int order, float halfWidth, float height)
         {
             track = t;
@@ -48,6 +63,32 @@ namespace Prototype.SandIce
             Renderer.sortingOrder = order;
             idleT = Random.value * 10f;
             Place();
+        }
+
+        public SpriteRenderer AddProp(string name, Sprite sprite, System.Func<float, Vector2> anchor, int order, float tilt = 0f)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(transform, false);
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = sprite;
+            sr.sortingOrder = order;
+            props.Add(new Prop { sr = sr, anchor = anchor, tilt = tilt });
+            PlaceProps();
+            return sr;
+        }
+
+        void PlaceProps()
+        {
+            if (wobble == null) return;
+            float f = facingRight ? 1f : -1f;
+            foreach (var p in props)
+            {
+                var a = p.anchor(Mathf.Max(size, 0.01f));
+                p.sr.transform.position = wobble.TransformPoint(new Vector3(a.x * f, a.y, 0f));
+                p.sr.transform.rotation = wobble.rotation * Quaternion.Euler(0f, 0f, p.tilt * f);
+                p.sr.transform.localScale = Vector3.one;
+                p.sr.flipX = !facingRight;
+            }
         }
 
         /// <summary>World position of a point on the body, given in unscaled body units (e.g. the arm).</summary>
@@ -128,6 +169,17 @@ namespace Prototype.SandIce
             wobble.localRotation = Quaternion.Euler(0f, 0f, -(facingRight ? 1f : -1f) * moveBlend * 5f);
             scaler.localScale = new Vector3(size, size, 1f);
             Renderer.flipX = !facingRight;
+            PlaceProps();
+        }
+
+        void LateUpdate()
+        {
+            // the body can shrink between walker ticks (pouring, the last drain); keep the props on it
+            if (props.Count > 0)
+            {
+                scaler.localScale = new Vector3(size, size, 1f);
+                PlaceProps();
+            }
         }
     }
 }
