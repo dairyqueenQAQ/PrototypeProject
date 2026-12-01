@@ -10,6 +10,7 @@ namespace Prototype.Noodle
         // palette ----------------------------------------------------------------
         public static readonly Color Paper = new Color(0.95f, 0.92f, 0.86f);
         public static readonly Color SteamCol = new Color(0.93f, 0.92f, 0.89f);
+        public static readonly Color SteamDim = new Color(0.6f, 0.61f, 0.62f);
         public static readonly Color[] NoodleTints =
         {
             new Color(0.95f, 0.88f, 0.72f),
@@ -19,8 +20,6 @@ namespace Prototype.Noodle
             new Color(0.96f, 0.89f, 0.74f),
             new Color(0.89f, 0.80f, 0.62f),
         };
-        public static readonly Color BugBody = new Color(0.16f, 0.15f, 0.17f);
-        public static readonly Color BugShell = new Color(0.30f, 0.33f, 0.40f);
 
         static Shader litShader, unlitShader;
         static readonly Dictionary<string, Material> cache = new Dictionary<string, Material>();
@@ -125,6 +124,93 @@ namespace Prototype.Noodle
             return softDot;
         }
 
+        static Sprite bubbleSprite, filmSprite, glintSprite;
+        static Material bubbleMat, filmMat;
+
+        static Sprite MakeSprite(string name, int w, int h, System.Func<float, float, Color> shade)
+        {
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, name = name };
+            var px = new Color[w * h];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                    px[y * w + x] = shade((x + 0.5f) / w * 2f - 1f, (y + 0.5f) / h * 2f - 1f);
+            tex.SetPixels(px);
+            tex.Apply();
+            return Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), h, 0, SpriteMeshType.FullRect);
+        }
+
+        static SpriteRenderer AddSprite(GameObject go, Sprite sprite, bool overEverything)
+        {
+            if (bubbleMat == null) bubbleMat = new Material(Unlit) { name = "N_BubbleSprite", renderQueue = (int)RenderQueue.Transparent + 20 };
+            if (filmMat == null) filmMat = new Material(Unlit) { name = "N_BubbleFilm", renderQueue = (int)RenderQueue.Transparent + 40 };
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = sprite;
+            sr.sharedMaterial = overEverything ? filmMat : bubbleMat;
+            return sr;
+        }
+
+        static float Spot(float u, float v, float cu, float cv, float ru, float rv)
+            => Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(1.4f - 1.4f * new Vector2((u - cu) / ru, (v - cv) / rv).magnitude));
+
+        /// <summary>A white, pearly bubble billboard of diameter 1 (a sprite, so the fog doesn't swallow it).</summary>
+        public static SpriteRenderer BubbleSprite(GameObject go)
+        {
+            if (bubbleSprite == null)
+                bubbleSprite = MakeSprite("BubbleTex", 256, 256, (u, v) =>
+                {
+                    float d = Mathf.Sqrt(u * u + v * v);
+                    float edge = Mathf.Clamp01((0.985f - d) / 0.02f);
+                    float rim = Mathf.Pow(Mathf.Clamp01(d), 6f);
+                    // white all through; a hint of grey just inside the edge and underneath keeps it round against white steam
+                    float shadeAmt = 0.1f * Mathf.Pow(Mathf.Clamp01(d), 20f) + 0.07f * Mathf.Clamp01(-v * 0.8f + u * 0.4f) * d;
+                    float g = 1f - shadeAmt;
+                    float shine = Mathf.Max(Spot(u, v, -0.38f, 0.46f, 0.26f, 0.16f), 0.7f * Spot(u, v, 0.46f, -0.48f, 0.11f, 0.11f));
+                    Color c = Color.Lerp(new Color(g, g, g * 1.005f), Color.white, shine);
+                    c.a = Mathf.Max((0.34f + 0.66f * rim) * edge, shine * 0.95f * edge);
+                    return c;
+                });
+            return AddSprite(go, bubbleSprite, false);
+        }
+
+        /// <summary>
+        /// The view from inside a bubble: a white skin over the whole frame, clear in the middle and milky towards the
+        /// edges and corners, curving away. Height 1, 16:9.
+        /// </summary>
+        public static SpriteRenderer FilmSprite(GameObject go)
+        {
+            if (filmSprite == null)
+                filmSprite = MakeSprite("FilmTex", 640, 360, (u, v) =>
+                {
+                    // a rounded frame: somewhere between an ellipse and the screen rectangle
+                    float d = Mathf.Pow(Mathf.Pow(Mathf.Abs(u), 2.6f) + Mathf.Pow(Mathf.Abs(v), 2.6f), 1f / 2.6f);
+                    float a = 0.05f + 0.16f * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.35f, 0.8f, d))
+                                    + 0.5f * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.7f, 1f, d));
+                    // the bright line where the skin turns edge-on, and the thicker white beyond it
+                    float line = Mathf.Exp(-Mathf.Pow((d - 0.9f) / 0.022f, 2f));
+                    a = Mathf.Clamp01(a + 0.3f * line + 0.2f * Mathf.InverseLerp(0.92f, 1.15f, d));
+                    float g = 1f - 0.07f * Mathf.InverseLerp(0.94f, 1.3f, d) - 0.05f * Mathf.Exp(-Mathf.Pow((d - 0.82f) / 0.05f, 2f));
+                    return new Color(g, g, g, a);
+                });
+            return AddSprite(go, filmSprite, true);
+        }
+
+        /// <summary>Soft white reflections that slide over the inside of the bubble. Height 1, 16:9.</summary>
+        public static SpriteRenderer GlintSprite(GameObject go)
+        {
+            if (glintSprite == null)
+                glintSprite = MakeSprite("GlintTex", 640, 360, (u, v) =>
+                {
+                    float d = Mathf.Sqrt(u * u + v * v), ang = Mathf.Atan2(v, u);
+                    // two curved window reflections, upper left and lower right
+                    float arc = Mathf.Exp(-Mathf.Pow((d - 0.74f) / 0.06f, 2f)) * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(1.3f - Mathf.Abs(Mathf.DeltaAngle(ang * Mathf.Rad2Deg, 138f)) / 24f));
+                    float arc2 = Mathf.Exp(-Mathf.Pow((d - 0.8f) / 0.03f, 2f)) * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(1.2f - Mathf.Abs(Mathf.DeltaAngle(ang * Mathf.Rad2Deg, -38f)) / 17f));
+                    float a = Mathf.Max(0.62f * arc, 0.5f * arc2);
+                    a = Mathf.Max(a, 0.5f * Spot(u, v, -0.66f, 0.27f, 0.035f, 0.06f));
+                    return new Color(1f, 1f, 1f, a);
+                });
+            return AddSprite(go, glintSprite, true);
+        }
+
         // meshes -----------------------------------------------------------------
         static Mesh baseCube;
 
@@ -213,7 +299,7 @@ namespace Prototype.Noodle
             if (!keepCollider)
             {
                 var col = go.GetComponent<Collider>();
-                if (col != null) Object.DestroyImmediate(col); // immediate: the bug must never collide with its own parts
+                if (col != null) Object.DestroyImmediate(col);
             }
             go.transform.SetParent(parent, false);
             go.transform.localPosition = localPos;

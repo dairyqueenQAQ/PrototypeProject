@@ -1,55 +1,61 @@
-using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.Rendering;
 
 namespace Prototype.Noodle
 {
     /// <summary>
-    /// Orbit camera around the bug. Click the game view to capture the mouse (move to look), Esc to release;
-    /// holding the right button also looks around. Scroll to zoom. Pulls in when noodles get between it and the bug.
-    /// Renders into a 9:16 portrait strip whatever the window shape.
+    /// First-person view. Click the game view to capture the mouse (move to look), Esc to release; holding the right
+    /// button also looks around. <see cref="tilt"/> leans the whole view in a fixed world direction, the way it would
+    /// if the thing you are standing on were tipping over: turning around turns a roll into a pitch.
+    /// Renders into a 16:9 landscape frame whatever the window shape.
     /// </summary>
     public class NoodleCamera : MonoBehaviour
     {
-        public Transform target;
+        public NoodlePlayer target;
         public bool userControl = true;
-        public float yaw, pitch = 38f, distance = 2.6f;
-        public float minDist = 1.2f, maxDist = 5f;
-        public float sensitivity = 0.12f;
-        public LayerMask blockers = ~(1 << 2);   // everything except Ignore Raycast (the bug)
+        public float yaw, pitch = RestPitch;
+        public float sensitivity = 0.1f;
+        public Vector2 tilt;                     // degrees; (x, z) world direction the view leans towards
+
+        const float RestPitch = 12f;
 
         Camera cam;
-        float currentDist;
-        Vector3 smoothTarget;
         bool scripted;
+        float turnTo, turnLeft;
 
         public Camera Cam => cam;
 
         void Awake()
         {
             cam = GetComponent<Camera>();
-            currentDist = distance;
         }
 
-        public void SnapTo(Transform t, float yawDeg)
+        public void SnapTo(NoodlePlayer t, float yawDeg)
         {
             target = t;
             yaw = yawDeg;
-            smoothTarget = t.position + Vector3.up * 0.12f;
-            currentDist = distance;
-            Place(1f);
+            pitch = RestPitch;
+            Place();
+        }
+
+        /// <summary>Swing the view round to a heading (after a respawn, so you face the way on).</summary>
+        public void FaceTowards(Vector3 worldDir)
+        {
+            worldDir.y = 0f;
+            if (worldDir.sqrMagnitude < 1e-4f) return;
+            turnTo = Mathf.Atan2(worldDir.x, worldDir.z) * Mathf.Rad2Deg;
+            turnLeft = 0.35f;
         }
 
         public void SetScripted(bool on)
         {
             scripted = on;
-            if (on) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; ClearOccluders(); }
+            if (on) { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }
         }
 
         void LateUpdate()
         {
-            FitPortrait();
+            FitFrame();
             if (scripted || target == null) return;
 
             var mouse = Mouse.current;
@@ -66,89 +72,46 @@ namespace Prototype.Noodle
                     Cursor.lockState = CursorLockMode.None;
                     Cursor.visible = true;
                 }
-
                 if (Cursor.lockState == CursorLockMode.Locked || mouse.rightButton.isPressed)
                 {
                     Vector2 d = mouse.delta.ReadValue();
                     yaw += d.x * sensitivity;
-                    pitch -= d.y * sensitivity;
-                    pitch = Mathf.Clamp(pitch, -10f, 82f);
-                }
-                float scroll = mouse.scroll.ReadValue().y;
-                if (Mathf.Abs(scroll) > 0.01f) distance = Mathf.Clamp(distance - Mathf.Sign(scroll) * 0.25f, minDist, maxDist);
-            }
-
-            Place(Time.deltaTime);
-        }
-
-        bool MouseInView(Mouse mouse)
-        {
-            Vector2 p = mouse.position.ReadValue();
-            return cam.pixelRect.Contains(p);
-        }
-
-        void Place(float dt)
-        {
-            Vector3 want = target.position + Vector3.up * 0.12f;
-            smoothTarget = Vector3.Lerp(smoothTarget, want, 1f - Mathf.Exp(-12f * dt));
-
-            Quaternion rot = Quaternion.Euler(pitch, yaw, 0f);
-            Vector3 back = rot * Vector3.back;
-
-            // The field is far too dense to pull the camera in (it would sit on the bug's back), so instead the
-            // noodles between the camera and the bug turn invisible (they still cast shadows).
-            currentDist = Mathf.Lerp(currentDist, distance, 1f - Mathf.Exp(-8f * dt));
-            transform.position = smoothTarget + back * currentDist;
-            transform.rotation = rot;
-            HideOccluders();
-        }
-
-        readonly HashSet<Renderer> hidden = new HashSet<Renderer>();
-        readonly HashSet<Renderer> hitNow = new HashSet<Renderer>();
-        readonly RaycastHit[] hits = new RaycastHit[64];
-
-        void HideOccluders()
-        {
-            hitNow.Clear();
-            if (target != null)
-            {
-                Vector3 from = transform.position;
-                Vector3 to = smoothTarget;
-                Vector3 dir = to - from;
-                float len = dir.magnitude;
-                if (len > 0.01f)
-                {
-                    int count = Physics.SphereCastNonAlloc(from - dir / len * 0.05f, 0.09f, dir / len, hits, len - 0.12f, blockers, QueryTriggerInteraction.Ignore);
-                    for (int i = 0; i < count; i++)
-                    {
-                        var r = hits[i].collider.GetComponent<Renderer>();
-                        if (r != null) hitNow.Add(r);
-                    }
+                    pitch = Mathf.Clamp(pitch - d.y * sensitivity, -80f, 85f);
                 }
             }
-            foreach (var r in hitNow)
-                if (hidden.Add(r)) r.shadowCastingMode = ShadowCastingMode.ShadowsOnly;
-            hidden.RemoveWhere(r =>
+
+            if (turnLeft > 0f)
             {
-                if (r == null) return true;
-                if (hitNow.Contains(r)) return false;
-                r.shadowCastingMode = ShadowCastingMode.On;
-                return true;
-            });
+                turnLeft -= Time.deltaTime;
+                float k = 1f - Mathf.Exp(-12f * Time.deltaTime);
+                yaw = Mathf.LerpAngle(yaw, turnTo, k);
+                pitch = Mathf.Lerp(pitch, RestPitch, k);
+            }
+
+            Place();
         }
 
-        public void ClearOccluders()
+        bool MouseInView(Mouse mouse) => cam.pixelRect.Contains(mouse.position.ReadValue());
+
+        void Place()
         {
-            hitNow.Clear();
-            foreach (var r in hidden) if (r != null) r.shadowCastingMode = ShadowCastingMode.On;
-            hidden.Clear();
+            transform.position = target.EyePosition;
+            transform.rotation = TiltRotation() * Quaternion.Euler(pitch, yaw, 0f);
         }
 
-        /// <summary>Letterbox the camera into a 9:16 portrait rectangle.</summary>
-        public void FitPortrait()
+        Quaternion TiltRotation()
+        {
+            float angle = tilt.magnitude;
+            if (angle < 0.001f) return Quaternion.identity;
+            Vector3 dir = new Vector3(tilt.x, 0f, tilt.y) / angle;
+            return Quaternion.AngleAxis(angle, Vector3.Cross(Vector3.up, dir));
+        }
+
+        /// <summary>Letterbox the camera into a 16:9 rectangle.</summary>
+        public void FitFrame()
         {
             if (cam == null) return;
-            float target = 9f / 16f;
+            const float target = NoodleTuning.Aspect;
             float screen = (float)Screen.width / Mathf.Max(1, Screen.height);
             if (screen > target)
             {

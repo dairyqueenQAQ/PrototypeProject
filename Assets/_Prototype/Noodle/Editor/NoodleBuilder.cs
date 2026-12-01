@@ -7,9 +7,8 @@ using UnityEngine;
 namespace Prototype.Noodle.EditorTools
 {
     /// <summary>
-    /// Rebuilds the Noodle scene: just the NoodleGame object. The field, bug, camera, steam, pot and kitchen are all
+    /// Rebuilds the Noodle scene: just the NoodleGame object. The field, player, camera, steam, pot and kitchen are all
     /// built by NoodleGame at runtime, so this only matters if the scene file goes missing.
-    /// Also offers a menu item to set the Game view to a 1080x1920 portrait size.
     /// </summary>
     public static class NoodleBuilder
     {

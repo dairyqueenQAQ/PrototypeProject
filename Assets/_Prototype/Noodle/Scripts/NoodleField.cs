@@ -6,9 +6,11 @@ namespace Prototype.Noodle
 {
     /// <summary>
     /// Builds the field of upright "noodles" on a grid. First a climbing route is laid down (a spiral that winds up and
-    /// inwards), then the finale: three pairs of tall sticks that only become footholds once they lean together, and the
+    /// inwards), then the finale: three pairs of broad sticks that rise and lean together into footholds, and the
     /// summit in the middle. Everything else is filler packed around it with height caps so nothing blocks a jump and no
     /// thick block offers a shortcut.
+    /// Everything bobs. Along the route some platforms are gathered from several noodles as you approach, some real ones
+    /// drop a little before you reach them, and some tempting neighbours (decoys) go under altogether.
     /// </summary>
     public class NoodleField : MonoBehaviour
     {
@@ -27,7 +29,19 @@ namespace Prototype.Noodle
         int[,] owner;                            // -1 free, -2 void, else pillar slot
         System.Random rng;
 
-        struct Plat { public int i0, j0, w, d; public float h; public Vector2 c; public PillarKind kind; }
+        struct Plat
+        {
+            public int i0, j0, w, d;
+            public float h;
+            public Vector2 c;
+            public PillarKind kind;
+            public bool merge;                   // gathered from several noodles
+            public float dip;                    // how far it drops before you get there
+            public float LowH => h - dip;
+        }
+
+        struct DecoyPlat { public Plat plat; public int step; }
+        readonly List<DecoyPlat> decoys = new List<DecoyPlat>();
 
         /// <summary>Anything filler must keep clear of: a platform (box), a jump corridor (segment) or a leaning stick's path.</summary>
         struct Keep
@@ -107,11 +121,14 @@ namespace Prototype.Noodle
 
             BuildSummitSlot();
             BuildRoute();
+            PlanMovers();
+            AddRouteKeeps();
             BuildFinale(tints);
             BuildFiller(tints);
             SpawnRouteAndSummit(tints);
             EnforceSummitTallest();
             AssignLeans();
+            AssignBobbing();
         }
 
         // ----------------------------------------------------------------- summit slot
@@ -226,18 +243,85 @@ namespace Prototype.Noodle
                 Claim(best.i0, best.j0, best.w, best.d, -3);
                 plats.Add(best);
             }
+        }
 
+        // ----------------------------------------------------------------- platforms that move as you approach
+
+        const float MaxDippedRise = 0.85f;       // the jump out of a dipped platform must stay comfortable
+
+        void PlanMovers()
+        {
+            int lastK = plats.Count - 1;
+            for (int k = 4; k < lastK; k += 4)          // 4, 8, 12 ... gather out of several noodles
+            {
+                var p = plats[k];
+                p.merge = true;
+                plats[k] = p;
+            }
+
+            for (int k = 6; k < lastK; k += 4)          // 6, 10, 14 ... (or a neighbour) drop a little
+            {
+                foreach (int c in new[] { k, k + 1, k - 1 })
+                {
+                    if (c >= lastK || plats[c].merge) continue;
+                    float dip = Mathf.Min(0.6f, MaxDippedRise - (plats[c + 1].h - plats[c].h));
+                    if (dip < 0.35f) continue;
+                    var p = plats[c];
+                    p.dip = dip;
+                    plats[c] = p;
+                    break;
+                }
+            }
+
+            for (int k = 5; k < lastK; k += 3) TryPlaceDecoy(k);
+        }
+
+        /// <summary>A foothold beside platform k that looks just as good from the one before it, until it goes under.</summary>
+        void TryPlaceDecoy(int k)
+        {
+            Plat prev = plats[k - 1], real = plats[k];
+            float phi = Mathf.Atan2(real.c.y, real.c.x), r = real.c.magnitude;
+            int flip = rng.Next(2) * 2 - 1;
+            for (int attempt = 0; attempt < 60; attempt++)
+            {
+                float side = (attempt % 2 == 0 ? flip : -flip) * (0.85f + 0.12f * (attempt / 6));
+                float dphi = ((attempt / 2) % 3 - 1) * 0.12f;
+                int size = attempt < 40 ? 4 : 3;
+                Vector2 c = new Vector2(Mathf.Cos(phi + dphi), Mathf.Sin(phi + dphi)) * (r + side);
+                var cand = new Plat { w = size, d = size, h = real.h + Rand(-0.08f, 0.06f), kind = PillarKind.Decoy };
+                SnapRect(c, size, size, out cand.i0, out cand.j0);
+                cand.c = RectCenter(cand.i0, cand.j0, size, size);
+
+                if (!Free(cand.i0, cand.j0, size, size, 1)) continue;
+                float gap = BoxGap(prev.c, Half(prev), cand.c, Half(cand));
+                if (gap < 0.08f || gap > T.SafeGap(cand.h - prev.h) + 0.1f) continue;
+
+                bool blocks = false;
+                float rad = Half(cand).magnitude;
+                for (int s = 0; s + 1 < plats.Count && !blocks; s++)
+                    blocks = SegDist(cand.c, plats[s].c, plats[s + 1].c, out _) < rad + (s == k - 1 || s == k ? 0.2f : 0.4f);
+                if (blocks) continue;
+
+                Claim(cand.i0, cand.j0, size, size, -3);
+                decoys.Add(new DecoyPlat { plat = cand, step = k });
+                return;
+            }
+        }
+
+        void AddRouteKeeps()
+        {
             for (int k = 0; k < plats.Count; k++)
             {
                 var p = plats[k];
-                keeps.Add(new Keep { type = 0, a = p.c, b = Half(p), h = p.h });
-                routePoints.Add(new Vector3(p.c.x, p.h, p.c.y));
+                keeps.Add(new Keep { type = 0, a = p.c, b = Half(p), h = p.LowH });
+                routePoints.Add(new Vector3(p.c.x, p.LowH, p.c.y));
                 if (k > 0)
                 {
                     var q = plats[k - 1];
-                    keeps.Add(new Keep { type = 1, a = q.c, b = p.c, h = Mathf.Min(p.h, q.h), h2 = Mathf.Max(p.h, q.h) });
+                    keeps.Add(new Keep { type = 1, a = q.c, b = p.c, h = Mathf.Min(p.LowH, q.LowH), h2 = Mathf.Max(p.h, q.h) });
                 }
             }
+            foreach (var d in decoys) keeps.Add(new Keep { type = 0, a = d.plat.c, b = Half(d.plat), h = d.plat.h });
         }
 
         // ----------------------------------------------------------------- finale: leaning pairs + summit
@@ -253,12 +337,13 @@ namespace Prototype.Noodle
             wedgeDirIn = new Vector3(dirIn.x, 0f, dirIn.y);
             Vector2 lateral = new Vector2(-dirIn.y, dirIn.x);
 
-            const float wedgeDepth = 0.4f;    // 2 cells
             const float rise = 0.55f;
             float lastHalfAlong = Mathf.Abs(Vector2.Dot(Half(last), new Vector2(Mathf.Abs(dirIn.x), Mathf.Abs(dirIn.y))));
             float summitHalfAlong = Mathf.Abs(Vector2.Dot(Half(summitPlat), new Vector2(Mathf.Abs(dirIn.x), Mathf.Abs(dirIn.y))));
             float span = toSummit.magnitude - lastHalfAlong - summitHalfAlong;
-            float gap = Mathf.Clamp((span - 3f * wedgeDepth) / 4f, 0.25f, 0.6f);
+            // three footholds fill the way to the summit, with only slits between them
+            float wedgeDepth = Mathf.Clamp((span - 4f * T.WedgeGap) / 3f, 0.5f, 1f);
+            float gap = Mathf.Max(0.05f, (span - 3f * wedgeDepth) / 4f);
 
             float along = lastHalfAlong + gap + wedgeDepth * 0.5f;
             for (int k = 0; k < 3; k++)
@@ -276,7 +361,7 @@ namespace Prototype.Noodle
             Vector2 prevC = last.c; float prevH = last.h;
             foreach (var w in wedgeSpecs)
             {
-                keeps.Add(new Keep { type = 0, a = w.point, b = new Vector2(0.45f, 0.45f), h = w.y });
+                keeps.Add(new Keep { type = 0, a = w.point, b = new Vector2(0.75f, 0.75f), h = w.y });
                 keeps.Add(new Keep { type = 1, a = prevC, b = w.point, h = Mathf.Min(prevH, w.y), h2 = Mathf.Max(prevH, w.y) });
                 routePoints.Add(new Vector3(w.point.x, w.y, w.point.y));
                 prevC = w.point; prevH = w.y;
@@ -285,20 +370,24 @@ namespace Prototype.Noodle
             keeps.Add(new Keep { type = 0, a = summitPlat.c, b = Half(summitPlat), h = summitHeight });
             routePoints.Add(new Vector3(summitPlat.c.x, summitHeight, summitPlat.c.y));
 
-            // the leaning pairs: two 2x2 sticks either side of each point that tip in until their tops meet
-            const float side = 1.1f;
-            const float wCells = 2;
-            float width = wCells * T.Cell;
+            // the leaning pairs: two broad sticks either side of each point that tip in until their tops meet
+            const float side = T.WedgeSide;
+            const float width = T.WedgeWidth;
             int idx = 0;
             foreach (var w in wedgeSpecs)
             {
                 for (int s = -1; s <= 1; s += 2)
                 {
                     Vector2 basePos = w.point + lateral * (side * s);
-                    SnapRect(basePos, 2, 2, out int i0, out int j0);
-                    // claim a 3x3 halo so filler doesn't hug the stick as it moves
-                    Claim(i0 - 1, j0 - 1, 4, 4, -3);
-                    Vector2 bc = RectCenter(i0, j0, 2, 2);
+                    Vector2 bc = basePos;       // off the grid, so the tops meet squarely
+                    // claim the cells under it, and a halo so filler doesn't hug the stick as it moves
+                    for (int i = 0; i < n; i++)
+                        for (int j = 0; j < n; j++)
+                        {
+                            Vector2 o = CellCenter(i, j) - bc;
+                            if (Mathf.Abs(Vector2.Dot(o, lateral)) < width * 0.5f + 0.25f && Mathf.Abs(Vector2.Dot(o, dirIn)) < wedgeDepth * 0.5f + 0.25f && owner[i, j] == -1)
+                                owner[i, j] = -3;
+                        }
 
                     Vector2 toPoint = w.point - bc;
                     float D = toPoint.magnitude;
@@ -314,8 +403,9 @@ namespace Prototype.Noodle
                         L = (w.y + width * 0.5f * Mathf.Sin(th)) / Mathf.Cos(th);
                     }
 
-                    var pillar = MakePillar("Wedge_" + idx++, bc, width, width, L, PillarKind.Wedge, tints, false);
-                    pillar.cellsW = 2; pillar.cellsD = 2;
+                    var pillar = MakePillar("Wedge_" + idx++, bc, width, wedgeDepth, L, PillarKind.Wedge, tints, false);
+                    pillar.cellsW = Mathf.RoundToInt(width / T.Cell); pillar.cellsD = Mathf.RoundToInt(wedgeDepth / T.Cell);
+                    pillar.sunkUntilLean = T.WedgeSunk;
                     var dir3 = new Vector3(dir.x, 0f, dir.y);
                     Quaternion yaw = Quaternion.LookRotation(Vector3.Cross(dir3, Vector3.up), Vector3.up); // local x along dir
                     pillar.uprightRot = yaw;
@@ -462,7 +552,7 @@ namespace Prototype.Noodle
                     case 2:
                         {
                             float dist = SegDist(c, k.a, k.b, out float t) - rad;
-                            if (dist < 0.45f) cap = Mathf.Min(cap, Mathf.Max(0f, t * k.h - 1.4f));
+                            if (dist < 0.75f) cap = Mathf.Min(cap, Mathf.Max(0f, t * k.h - 1.4f));
                             break;
                         }
                 }
@@ -481,10 +571,57 @@ namespace Prototype.Noodle
                 pillar.cellsW = p.w; pillar.cellsD = p.d;
                 pillar.routeIndex = k;
                 route.Add(pillar);
+                if (p.merge) SplitIntoPieces(pillar, p, tints);
+                if (p.dip > 0f)
+                    movers.Add(new Mover { pillar = pillar, depth = p.dip, trigger = k - (k % 4 < 2 ? T.SinkAhead : 1), duration = T.SinkTime });
+            }
+            foreach (var d in decoys)
+            {
+                var p = d.plat;
+                var pillar = MakePillar("Decoy_" + d.step, p.c, p.w * T.Cell, p.d * T.Cell, p.h, PillarKind.Decoy, tints, true);
+                pillar.cellsW = p.w; pillar.cellsD = p.d;
+                movers.Add(new Mover { pillar = pillar, depth = T.DecoySink, trigger = d.step - (d.step % 2 == 0 ? T.SinkAhead : 1), duration = T.SinkTime });
             }
             summit = MakePillar("Summit", summitPlat.c, summitPlat.w * T.Cell, summitPlat.d * T.Cell, summitHeight, PillarKind.Summit, tints, true);
             summit.cellsW = summitPlat.w; summit.cellsD = summitPlat.d;
             summit.routeIndex = plats.Count;
+        }
+
+        /// <summary>Cuts a route platform into thin noodles that start out splayed and low; the pillar itself stays as an invisible anchor.</summary>
+        void SplitIntoPieces(NoodlePillar whole, Plat p, Material[] tints)
+        {
+            whole.GetComponent<MeshRenderer>().enabled = false;
+            Destroy(whole.GetComponent<BoxCollider>());
+            var m = new Merge { anchor = whole, trigger = whole.routeIndex - T.GatherAhead };
+
+            int[] Cuts(int cells) => cells == 4 ? new[] { 2, 2 } : cells == 5 ? new[] { 2, 1, 2 } : cells == 6 ? new[] { 2, 2, 2 } : new[] { 1, 2 };
+            int x = p.i0;
+            foreach (int cw in Cuts(p.w))
+            {
+                int z = p.j0;
+                foreach (int cd in Cuts(p.d))
+                {
+                    Vector2 c = RectCenter(x, z, cw, cd);
+                    var piece = MakePillar(whole.name + "_piece", c, cw * T.Cell, cd * T.Cell, p.h, PillarKind.Route, tints, false);
+                    piece.cellsW = cw; piece.cellsD = cd;
+                    piece.anchor = whole;
+                    piece.routeIndex = whole.routeIndex;
+                    piece.gather = 0f;
+                    piece.gatherDelay = Rand(0f, 0.4f);
+                    piece.gatherDrop = Rand(0.5f, 1.7f);
+                    Vector2 off = c - p.c;
+                    if (off.magnitude > 0.02f)
+                    {
+                        Vector3 dir = new Vector3(off.x, 0f, off.y).normalized;
+                        float spread = Rand(0.14f, 0.28f);
+                        piece.splayRot = Quaternion.AngleAxis(Mathf.Asin(Mathf.Clamp01(spread / p.h)) * Mathf.Rad2Deg, Vector3.Cross(Vector3.up, dir));
+                    }
+                    m.pieces.Add(piece);
+                    z += cd;
+                }
+                x += cw;
+            }
+            merges.Add(m);
         }
 
         /// <summary>Safety net: the summit is the highest noodle in the whole pot.</summary>
@@ -516,6 +653,7 @@ namespace Prototype.Noodle
             p.kind = kind;
             p.height = h;
             p.landable = landable;
+            p.Init(col);
             p.uprightRot = go.transform.rotation;
             p.leanRot = go.transform.rotation;
             pillars.Add(p);
@@ -538,7 +676,11 @@ namespace Prototype.Noodle
                 float angle;
                 Vector3 dir = outward;
 
-                if (p.kind == PillarKind.Route || dist < 2.5f)
+                if (p.routeIndex == plats.Count - 1)
+                {
+                    angle = 0f;                                 // stays put, so the first gap of the finale doesn't open up
+                }
+                else if (p.kind == PillarKind.Route || dist < 2.5f)
                 {
                     angle = 0.5f;                               // the path drifts together, so gaps stay the same
                 }
@@ -562,11 +704,174 @@ namespace Prototype.Noodle
                 p.leanRot = Quaternion.AngleAxis(angle, axis) * p.uprightRot;
                 p.leanDelay = Rand(0f, 0.35f);
             }
+            foreach (var p in pillars)
+                if (p.anchor != null) { p.leanRot = p.anchor.leanRot; p.leanDelay = p.anchor.leanDelay; }
         }
 
-        public void SetLean(float t)
+        // ----------------------------------------------------------------- bobbing
+
+        void AssignBobbing()
         {
-            foreach (var p in pillars) p.ApplyLean(t);
+            float off = Rand(0f, 50f);
+            int wedge = 0;
+            foreach (var p in pillars)
+            {
+                Vector2 c = new Vector2(p.basePos.x, p.basePos.z);
+                // neighbours roughly share a phase, so swells roll through the field
+                float wave = Mathf.PerlinNoise(c.x * 0.22f + off, c.y * 0.22f - off) * Mathf.PI * 6f;
+                switch (p.kind)
+                {
+                    case PillarKind.Route:
+                    case PillarKind.Decoy:
+                    case PillarKind.Summit:
+                        p.bobAmp = p.anchor != null ? 0.1f : 0.07f;
+                        p.bobFreq = Mathf.PI * 2f / Rand(4.5f, 6f);
+                        p.bobPhase = wave + Rand(0f, 1f);
+                        break;
+                    case PillarKind.Wedge:
+                        // the two sticks of a pair move as one, or their tops would part
+                        int pair = wedge++ / 2;
+                        p.bobAmp = 0.05f;
+                        p.bobFreq = Mathf.PI * 2f / 5.5f;
+                        p.bobPhase = pair * 1.1f;
+                        break;
+                    default:
+                        bool wide = p.landable;
+                        p.bobAmp = wide ? Rand(0.08f, 0.14f) : Rand(0.12f, 0.3f);
+                        p.bobFreq = Mathf.PI * 2f / Rand(2.6f, 5.5f);
+                        p.bobPhase = wave + Rand(0f, 2.2f);
+                        if (!wide)
+                        {
+                            p.swayAmp = Rand(0.3f, 0.9f);
+                            p.swayAxis = Quaternion.AngleAxis(Rand(0f, 360f), Vector3.up) * Vector3.right;
+                        }
+                        break;
+                }
+            }
+        }
+
+        // ----------------------------------------------------------------- per-frame motion
+
+        class Mover
+        {
+            public NoodlePillar pillar;
+            public float depth, duration;
+            public int trigger = int.MaxValue;   // starts once the player has reached this route platform
+            public float t = -1f;
+        }
+
+        class Merge
+        {
+            public NoodlePillar anchor;
+            public readonly List<NoodlePillar> pieces = new List<NoodlePillar>();
+            public int trigger;
+            public float t = -1f;
+        }
+
+        readonly List<Mover> movers = new List<Mover>();
+        readonly List<Merge> merges = new List<Merge>();
+        float time, heatNow = 0.6f;
+        int lastCp = -1;
+
+        /// <summary>Something near the player just went under or gathered (world position, 0..1 size).</summary>
+        public System.Action<Vector3, float> onDisturbed;
+
+        public int MoversStarted { get; private set; }
+        public int MergesDone { get; private set; }
+        public int MergeCount => merges.Count;
+        public int DecoyCount => decoys.Count;
+
+        /// <param name="heat">0..1, how hot the water has got</param>
+        /// <param name="lean">0..1, the lean phase</param>
+        /// <param name="cp">route index the player has reached</param>
+        public void Tick(float dt, float heat, float lean, int cp, Vector3 player)
+        {
+            time += dt;
+            heatNow = Mathf.MoveTowards(heatNow, Mathf.Lerp(0.6f, 1.5f, heat), dt * 0.2f);
+
+            if (cp > lastCp)
+            {
+                if (lastCp >= 0) PlungeAhead(cp);
+                lastCp = cp;
+            }
+            TickMerges(dt, cp);
+            TickMovers(dt, cp);
+
+            const float solid = 3f;
+            foreach (var p in pillars)
+            {
+                p.Pose(time, heatNow, lean);
+                float dx = p.basePos.x - player.x, dz = p.basePos.z - player.z;
+                p.SetSolid(dx * dx + dz * dz < solid * solid);
+            }
+            Physics.SyncTransforms();
+        }
+
+        void TickMerges(float dt, int cp)
+        {
+            foreach (var m in merges)
+            {
+                if (m.t >= 1f) continue;
+                if (m.t < 0f)
+                {
+                    if (cp < m.trigger) continue;
+                    m.t = 0f;
+                    onDisturbed?.Invoke(m.anchor.TopCenter, 0.7f);
+                }
+                // hurry up if the player is already on the platform before it
+                float speed = cp >= m.anchor.routeIndex - 1 ? 2.2f : 1f;
+                m.t = Mathf.Min(1f, m.t + dt * speed / T.GatherTime);
+                foreach (var p in m.pieces)
+                {
+                    float k = Mathf.Clamp01((m.t - p.gatherDelay) / (1f - p.gatherDelay));
+                    p.gather = k * k * (3f - 2f * k);
+                    if (m.t > 0.75f) p.landable = true;
+                }
+                if (m.t >= 1f) MergesDone++;
+            }
+        }
+
+        void TickMovers(float dt, int cp)
+        {
+            for (int i = movers.Count - 1; i >= 0; i--)
+            {
+                var m = movers[i];
+                if (m.t < 0f)
+                {
+                    if (cp < m.trigger) continue;
+                    m.t = 0f;
+                    MoversStarted++;
+                    m.pillar.sunk = true;
+                    if (m.pillar.kind != PillarKind.Filler) onDisturbed?.Invoke(m.pillar.TopCenter, Mathf.Clamp01(0.4f + m.depth * 0.15f));
+                }
+                m.t = Mathf.Min(1f, m.t + dt / m.duration);
+                // a shiver first, then it gives way
+                const float shiver = 0.22f;
+                float k = Mathf.Clamp01((m.t - shiver) / (1f - shiver));
+                k = k * k * (3f - 2f * k);
+                float tremble = m.t < 1f ? Mathf.Sin(m.t * 70f) * 0.018f * (1f - k) : 0f;
+                m.pillar.shift = -m.depth * k + tremble;
+                if (m.t >= 1f) movers.RemoveAt(i);
+            }
+        }
+
+        /// <summary>Set dressing: a few noodles ahead of the player go under as they get closer.</summary>
+        void PlungeAhead(int cp)
+        {
+            if (cp < 2 || cp + 2 >= route.Count) return;
+            Vector3 ahead = route[cp + 2].basePos;
+            float eye = route[cp].TopCenter.y;
+            int want = 2 + cp / 10;
+            for (int tries = 0; tries < 200 && want > 0; tries++)
+            {
+                var p = pillars[rng.Next(pillars.Count)];
+                if (p.kind != PillarKind.Filler || p.sunk || p.landable || p.height < eye - 0.9f) continue;
+                Vector3 d = p.basePos - ahead; d.y = 0f;
+                if (d.sqrMagnitude > 2.4f * 2.4f) continue;
+                p.sunk = true;
+                movers.Add(new Mover { pillar = p, depth = Rand(0.9f, 2.4f), trigger = cp, duration = Rand(1.6f, 3f) });
+                want--;
+            }
         }
 
         // ----------------------------------------------------------------- collapse into the pot
@@ -575,9 +880,6 @@ namespace Prototype.Noodle
         {
             foreach (var p in pillars)
             {
-                var col = p.GetComponent<Collider>();
-                if (col != null) col.enabled = false;
-
                 Vector3 pos = p.transform.position;
                 Vector2 c = new Vector2(pos.x, pos.z);
                 float r = c.magnitude;
@@ -591,6 +893,7 @@ namespace Prototype.Noodle
                 if (tip.magnitude > T.PotInnerRadius - 0.6f)
                     len *= Mathf.Clamp01((T.PotInnerRadius - 0.6f) / Mathf.Max(0.01f, tip.magnitude)) * 0.9f;
 
+                p.SetSolid(false);
                 p.startPos = pos;
                 p.startRot = p.transform.rotation;
                 p.startScale = p.transform.localScale;
